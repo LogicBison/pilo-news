@@ -163,6 +163,9 @@ async def _pin_to_address(
     return pinned, {"Host": host_header}, extensions
 
 
+FEED_SECRET_PREFIX = "FEED_"
+
+
 def _auth_headers(source: Source) -> dict[str, str]:
     """Per-source credentials, read from the environment at request time.
 
@@ -176,6 +179,11 @@ def _auth_headers(source: Source) -> dict[str, str]:
         return {}
     reference = (source.auth_secret_ref or "").strip()
     if not reference:
+        return {}
+    if not reference.startswith(FEED_SECRET_PREFIX):
+        # A row edited by hand must not turn a feed request into a way to send
+        # the app's own secrets (AI_API_KEY, SECRET_KEY) to a publisher.
+        log.warning("ingest.auth_ref_refused", source=source.name, secret_ref=reference)
         return {}
     secret = os.environ.get(reference, "").strip()
     if not secret:

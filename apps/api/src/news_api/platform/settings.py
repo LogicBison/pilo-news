@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     ai_base_url: str = "https://api.deepseek.com"
     ai_model: str = "deepseek-flash"
     ai_api_key: str = ""
-    ai_enabled: bool = True
+    # Off unless the environment says so: a missing line must not buy tokens.
+    ai_enabled: bool = False
     # The ceilings for every provider call this stack makes (item summaries,
     # desk briefs, picks, offer drafts). Three dimensions, because USD is
     # derived from a price table this stack does not control: tokens and

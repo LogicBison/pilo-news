@@ -299,7 +299,9 @@ class AIClient:
                 return default
 
         config = AIConfig(
-            enabled=typed("ai_enabled", env.ai_enabled, _as_bool),
+            # AI_ENABLED=false in the environment is the master switch: the admin
+            # row may turn AI off, never on over a disabled deployment.
+            enabled=env.ai_enabled and typed("ai_enabled", env.ai_enabled, _as_bool),
             limits=ai_budget.Limits(
                 daily_tokens=typed("ai_daily_token_limit", int(env.ai_daily_token_limit), int),
                 monthly_tokens=typed(

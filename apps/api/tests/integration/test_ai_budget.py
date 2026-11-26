@@ -354,3 +354,35 @@ async def test_a_halted_ledger_gives_a_run_no_items(clean_db) -> None:
 
     await ai_budget.resume(by="test")
     assert await module.AIClient().allowance(interval_minutes=720, desks=5) > 0
+
+
+async def test_an_admin_override_cannot_enable_a_disabled_deployment(monkeypatch, clean_db) -> None:
+    """AI_ENABLED=false is the master switch: an admin row saying on sends nothing."""
+    import httpx
+
+    from news_api.articles.infrastructure import ai_client as module
+    from news_api.platform import overrides
+    from news_api.platform.settings import get_settings
+
+    monkeypatch.setenv("AI_ENABLED", "false")
+    monkeypatch.setenv("AI_API_KEY", "test-key")
+    get_settings.cache_clear()
+    await overrides.save({"ai_enabled": True}, updated_by="test")
+    sent = {"count": 0}
+
+    def handler(_request):
+        sent["count"] += 1
+        return httpx.Response(200, json={"choices": [{"message": {"content": "no"}}]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        ai = module.AIClient(client=client)
+        assert (await ai.config()).enabled is False
+        assert await ai.available() is False
+        assert await ai.summarize(title="Title", excerpt="Excerpt", language="en") is None
+    finally:
+        await client.aclose()
+        await overrides.clear(updated_by="test")
+        get_settings.cache_clear()
+
+    assert sent["count"] == 0

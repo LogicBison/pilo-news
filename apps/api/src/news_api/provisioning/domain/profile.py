@@ -48,7 +48,9 @@ class SourceProfile(BaseModel):
     ] = "unknown"
     auth_type: Literal["none", "header", "basic"] = "none"
     auth_header_name: str | None = Field(default=None, max_length=120)
-    auth_secret_ref: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{2,63}$")
+    # Only FEED_* names: a source must never be able to send the app's own
+    # secrets (AI_API_KEY, SECRET_KEY, database passwords) to a feed host.
+    auth_secret_ref: str | None = Field(default=None, pattern=r"^FEED_[A-Z0-9_]{2,58}$")
 
     @model_validator(mode="after")
     def _auth_is_coherent(self) -> SourceProfile:

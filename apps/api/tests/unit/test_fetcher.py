@@ -323,3 +323,29 @@ async def test_a_publisher_may_choose_the_user_agent_for_its_feed(monkeypatch) -
     )
     await fetch_source(source, client=client, **HERMETIC)
     assert seen["ua"] == "PublisherBot/2.0"
+
+
+@pytest.mark.asyncio
+async def test_a_source_cannot_send_the_apps_own_secrets(monkeypatch) -> None:
+    monkeypatch.setenv("AI_API_KEY", "sk-must-never-leave")
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, content=RSS, headers={"content-type": "application/rss+xml"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    source = make_source(auth_type="header", auth_secret_ref="AI_API_KEY")
+    await fetch_source(source, client=client, **HERMETIC)
+    assert seen["auth"] is None
+
+
+def test_a_profile_only_names_feed_secrets() -> None:
+    from pydantic import ValidationError
+
+    from news_api.provisioning.domain.profile import SourceProfile
+
+    base = {"name": "Feed", "feed_url": "https://example.org/feed.xml", "auth_type": "header"}
+    with pytest.raises(ValidationError):
+        SourceProfile(**base, auth_secret_ref="AI_API_KEY")
+    assert SourceProfile(**base, auth_secret_ref="FEED_TOKEN_TEST").auth_secret_ref
