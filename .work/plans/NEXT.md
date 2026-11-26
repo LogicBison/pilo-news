@@ -1,14 +1,19 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-11-16 (provider-call log committed; not on prd; the $18.70 spend is still unattributed)
+**Updated:** 2026-11-26 (fail-closed AI switch committed, not on prd; the `news-prd` spend shows no trace in prd)
 
 ---
 
 ## Recommended next
 
-**Deploy the provider-call log to prd** (`git pull` + `./bin/start.sh --env prd up`). Each request that leaves
-`AIClient._chat` then writes one `ai.call` line. With AI off, that log stays empty. Do not fund or re-enable AI
-until the sender of the 2026-11-16 bill is identified. The 2026-11-14 repair is already on prd (`3c3b51a`).
+**Deploy the fail-closed AI switch to prd** (O24: `git pull` + `./bin/start.sh --env prd up`). After it,
+`AI_ENABLED=false` cannot be overridden from `/admin`, a missing line means off, and a source can only send `FEED_*`
+secrets. Then verify in the worker: `config().enabled is False` with any admin row. Do not fund a new key until O25
+(host-only key + DNS watch) is set up. The provider-call log (`5315ac9`) is already on prd.
+
+**Done 2026-11-26:** leak hunt on `news-prd` (prd ledger, logs, runs, articles, admin audit, processes all show zero
+app calls; billed 9,949 req/day at ~82k tokens vs a 400/day cap and ~400-token prompts); fail-closed switch + feed
+secret allowlist, 306 tests passed.
 
 Two redirects from the milestone verify, both doc-layer and neither started: **`@feature-spec amend`** for ingestion
 SPEC **R19** (it still describes one monthly USD cap and predates M21/M22), and **`@plan-repair master`** for §19
