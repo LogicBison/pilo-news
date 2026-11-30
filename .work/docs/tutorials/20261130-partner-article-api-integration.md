@@ -27,6 +27,8 @@ Base URL: your deployment's API host (dev: the port printed by `./bin/start.sh -
 
 An operator issues a key; the plaintext is shown once. Scopes: `articles:read`, `articles:write`.
 
+**Admin UI (recommended):** sign in at `/admin`, open the **API keys** tab, enter a label and a rate limit, keep **Partner articles: read** and **write back** ticked, and press Create. Copy the key from the panel; it also shows a ready-to-run `curl` against `<your-web-host>/api/proxy/v1/partner/articles`. The web host forwards `X-API-Key` and `PATCH`, so a client can use that URL; the list shows each key's scopes, last use and revoked state, and **Revoke** disables it.
+
 ```bash
 # CLI (inside the api container)
 python -m news_api.cli create-key --label acme --scope articles:read --scope articles:write

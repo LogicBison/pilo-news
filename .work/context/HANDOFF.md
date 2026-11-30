@@ -2,6 +2,8 @@
 
 ## Session status
 
+**Update 2026-11-30 (later):** admin UI now issues scoped keys - API keys tab has rate limit, scope checkboxes, scopes + revoked state in the list, and a connect snippet (`AdminConsole.tsx`, 9 message keys EN=ES). Gates: `pnpm run check` (645 keys), lint, tsc clean; new e2e "partner key with scopes" passed in the web container (creates a key through the UI, lists via `/api/proxy` 200, no key 401). Not run: full e2e suite and axe on the keys tab. Uncommitted.
+
 **Update 2026-11-30:** partner article API implemented, uncommitted. Migration `024`, `articles/http/partner.py`, `partner_repo.py`, key scopes (`articles:read`/`articles:write`) in admin API and CLI, 15 contract tests; api suite **321 passed**, ruff/format/mypy clean, migration re-run `applied: 0, total: 24`, live dev smoke (401 without key, counts, list, 404 write). SPEC: `.work/features/partner-article-api/20261130-SPEC.md`; guide: `.work/docs/tutorials/20261130-partner-article-api-integration.md`. Not run: touch-scope and blast-radius gates (no `.work/touch-scope` declared), MOD-06. A dev key labelled `smoke` (articles read+write) was created in the dev DB; revoke it from `/admin`. No commit, no prd deploy.
 
 **Closed:** 2026-11-29 - partner article API was routed and not specced. Cursor co-author lines were stripped from six other repositories by a history rewrite and force-push. This repo had none. No commit was created here.

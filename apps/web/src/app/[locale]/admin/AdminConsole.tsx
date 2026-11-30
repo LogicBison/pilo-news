@@ -251,6 +251,7 @@ interface ApiKey {
   id: string;
   label: string;
   prefix: string;
+  scopes: string[];
   rate_limit: number;
   enabled: boolean;
   last_used_at: string | null;
@@ -979,6 +980,12 @@ export function AdminConsole({
     if (busy) return;
     const form = event.currentTarget;
     const data = new FormData(form);
+    const scopes = data.getAll("scopes").map(String);
+    if (scopes.length === 0) {
+      setStatus({ kind: "error", text: t(locale, "admin.keyScopeRequired") });
+      return;
+    }
+    const rate = Number(data.get("rate_limit"));
     setBusy("key:create");
     setStatus(null);
     const result = await apiRequest<{ data: ApiKey & { key: string } }>(
@@ -986,7 +993,11 @@ export function AdminConsole({
       {
         method: "POST",
         csrf: csrfToken,
-        body: { label: data.get("label"), rate_limit: 600 },
+        body: {
+          label: data.get("label"),
+          rate_limit: Number.isInteger(rate) && rate >= 1 && rate <= 10000 ? rate : 600,
+          scopes,
+        },
       },
     );
     if (result.status === 401) {
@@ -2569,6 +2580,39 @@ export function AdminConsole({
               <div className="w-full sm:max-w-xs">
                 <TextField name="label" label={t(locale, "admin.label")} required autoComplete="off" />
               </div>
+              <div className="w-full sm:max-w-[10rem]">
+                <TextField
+                  name="rate_limit"
+                  type="number"
+                  min={1}
+                  max={10000}
+                  defaultValue={600}
+                  label={t(locale, "admin.rateLimit")}
+                />
+              </div>
+              <fieldset className="w-full">
+                <legend className="text-sm font-semibold">{t(locale, "admin.keyScopes")}</legend>
+                <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                  {(
+                    [
+                      ["articles:read", "admin.scopeArticlesRead", true],
+                      ["articles:write", "admin.scopeArticlesWrite", true],
+                      ["read", "admin.scopePublicRead", false],
+                    ] as const
+                  ).map(([scope, labelKey, checked]) => (
+                    <label key={scope} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        name="scopes"
+                        value={scope}
+                        defaultChecked={checked}
+                        className="h-4 w-4"
+                      />
+                      {t(locale, labelKey)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               <Button type="submit" disabled={busy === "key:create"}>
                 {busy === "key:create" ? t(locale, "admin.saving") : t(locale, "admin.create")}
               </Button>
@@ -2579,6 +2623,11 @@ export function AdminConsole({
               <div className="mt-4 border border-[var(--sn-accent)] p-3 text-sm">
                 <p className="font-semibold">{t(locale, "admin.keyShownOnce")}</p>
                 <code className="mt-1 block break-all">{newKey}</code>
+                <p className="mt-3 font-semibold">{t(locale, "admin.keyConnect")}</p>
+                <p className="text-xs text-[var(--sn-muted)]">{t(locale, "admin.keyConnectHint")}</p>
+                <pre className="mt-1 overflow-x-auto text-xs">
+                  {`curl -H "X-API-Key: ${newKey}" \\\n  "${typeof window === "undefined" ? "" : window.location.origin}/api/proxy/v1/partner/articles?processing=new&limit=10"`}
+                </pre>
                 <Button variant="ghost" className="mt-3" onClick={() => setNewKey("")}>
                   {t(locale, "common.dismiss")}
                 </Button>
@@ -2601,6 +2650,10 @@ export function AdminConsole({
                     >
                       <span className="font-medium">{key.label}</span>
                       <span className="text-[var(--sn-muted)]">{key.prefix}…</span>
+                      <span className="text-[var(--sn-muted)]">{(key.scopes ?? []).join(", ")}</span>
+                      {key.enabled ? null : (
+                        <span className="text-[var(--sn-muted)]">{t(locale, "admin.revoked")}</span>
+                      )}
                       <span className="text-[var(--sn-muted)]">
                         {t(locale, "admin.lastUsed")}:{" "}
                         {key.last_used_at ? new Date(key.last_used_at).toLocaleString() : "-"}

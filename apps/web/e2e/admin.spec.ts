@@ -187,3 +187,31 @@ test("admin can inspect contact messages", async ({ page }) => {
   await page.getByRole("tab", { name: /^contacts$/i }).click();
   await expect(page.getByRole("table", { name: /contacts/i })).toBeVisible();
 });
+
+test("admin can issue a partner key with scopes and connect with it", async ({ page, request }) => {
+  test.skip(!password, "E2E_ADMIN_PASSWORD is not set");
+  await page.goto("/en/admin");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password ?? "");
+  await page.getByRole("button", { name: /sign in/i }).click();
+  await expect(page.getByRole("heading", { name: /editorial console/i })).toBeVisible();
+  await page.getByRole("tab", { name: /api keys/i }).first().click();
+
+  await page.getByLabel(/^Label/).fill("e2e-partner");
+  await expect(page.getByLabel("Partner articles: read")).toBeChecked();
+  await expect(page.getByLabel("Partner articles: write back")).toBeChecked();
+  await expect(page.getByLabel("Public news read")).not.toBeChecked();
+  await page.getByRole("button", { name: /^create$/i }).click();
+
+  const shown = page.locator("code", { hasText: "sn_live_" });
+  await expect(shown).toBeVisible();
+  const key = (await shown.textContent()) ?? "";
+  await expect(page.getByText("articles:read, articles:write")).toBeVisible();
+
+  const listed = await request.get("/api/proxy/v1/partner/articles?limit=1", {
+    headers: { "x-api-key": key },
+  });
+  expect(listed.status()).toBe(200);
+  const noKey = await request.get("/api/proxy/v1/partner/articles?limit=1");
+  expect(noKey.status()).toBe(401);
+});
