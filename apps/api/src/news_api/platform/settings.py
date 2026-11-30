@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     fetch_host_floor_s: float = 5.0
     fetch_host_hourly_cap: int = 20
     fetch_robots_ttl_s: int = 24 * 60 * 60
+    # How long fetched article text is kept for the processing worker before the purge.
+    source_text_ttl_days: int = 7
     fetch_breaker_failures: int = 5
     fetch_breaker_seconds: int = 30 * 60
     fetch_retry_base_s: float = 60.0
@@ -138,6 +140,7 @@ class Settings(BaseSettings):
         "fetch_host_floor_s",
         "fetch_host_hourly_cap",
         "fetch_robots_ttl_s",
+        "source_text_ttl_days",
         "fetch_breaker_failures",
         "fetch_breaker_seconds",
         "fetch_retry_base_s",

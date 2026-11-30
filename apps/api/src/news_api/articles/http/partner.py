@@ -17,9 +17,11 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from news_api.articles.infrastructure import partner_repo as repo
+from news_api.articles.infrastructure.page_fetcher import PageResult, fetch_page_text
 from news_api.dependencies import partner_access, reject_unknown_query
 from news_api.editorial.infrastructure.repo import record_audit
 from news_api.platform.errors import InvalidCursor, InvalidQuery, NotFound, ValidationProblem
+from news_api.platform.settings import get_settings
 
 router = APIRouter(prefix="/v1/partner/articles", tags=["partner"])
 
@@ -158,6 +160,11 @@ def article_dto(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
             summary_language=row["summary_language"],
             content=row["content"],
             content_updated_at=_iso(row["content_updated_at"]),
+            source_text=row["source_text"],
+            source_text_status=row["source_text_status"],
+            source_text_error=row["source_text_error"],
+            source_text_fetched_at=_iso(row["source_text_fetched_at"]),
+            source_text_expires_at=_iso(row["source_text_expires_at"]),
         )
     return data
 
@@ -273,5 +280,53 @@ async def write_article(
         },
     )
     response.headers["ETag"] = f'"{row["revision"]}"'
+    response.headers["Cache-Control"] = "no-store"
+    return {"data": article_dto(row, detail=True)}
+
+
+@router.post("/{article_id}/source-text", dependencies=[write_access])
+async def fetch_source_text(
+    article_id: str, request: Request, response: Response, refresh: bool = False
+) -> Any:
+    """Fetch the article page now, keep its text for the retention window, return the article.
+
+    On request only. A fresh result (text, or a robots/licence refusal) is returned
+    from storage without contacting the publisher again unless `refresh=true`; a
+    transient failure is always retried.
+    """
+    reject_unknown_query(request, {"refresh"})
+    target = _article_uuid(article_id)
+    context = await repo.source_text_context(target)
+    if not context:
+        raise NotFound("Article not found.")
+    cached = bool(context["fresh"]) and context["status"] in ("ok", "blocked", "skipped")
+    outcome = context["status"] if cached and not refresh else None
+    if outcome is None:
+        ttl = get_settings().source_text_ttl_days
+        if context["licence_type"] == "proprietary":
+            result = PageResult("skipped", error="proprietary source: headline and link only")
+        else:
+            result = await fetch_page_text(
+                context["canonical_url"], allow_http=bool(context["allow_http"])
+            )
+        await repo.store_source_text(
+            target,
+            status=result.status,
+            text_value=result.text or None,
+            error=result.error,
+            ttl_days=ttl,
+        )
+        outcome = result.status
+        key = request.state.api_key
+        await record_audit(
+            actor=f"api-key:{key['label']}",
+            action="article.source_text_fetch",
+            entity="article",
+            entity_id=target,
+            payload={"key_prefix": key["key_prefix"], "result": outcome},
+        )
+    row = await repo.get_article(target)
+    if not row:
+        raise NotFound("Article not found.")
     response.headers["Cache-Control"] = "no-store"
     return {"data": article_dto(row, detail=True)}

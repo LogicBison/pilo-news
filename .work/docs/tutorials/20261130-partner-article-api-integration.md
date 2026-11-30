@@ -101,6 +101,25 @@ Send at least one of title, content, summary. Omitted fields stay as they are. T
 
 Effects: a partner title survives later feed refreshes; a partner summary is never replaced by ingestion or an AI reset; the summary becomes visible on public channel pages. Content is never shown publicly. Each write is audited.
 
+## 5b. Get the page text for processing (on request)
+
+The API does not hold article text by default. Ask for it when your worker is about to process an article:
+
+```bash
+curl -X POST -H "X-API-Key: $KEY" "$API/v1/partner/articles/$ID/source-text"
+```
+
+The API fetches the page politely (robots.txt, per-host pacing, bot User-Agent), extracts the article text without AI, keeps it for **7 days**, and returns the article with these fields:
+
+| Field | Meaning |
+|-------|---------|
+| `source_text` | the extracted text, or `null` |
+| `source_text_status` | `ok`, `blocked` (robots, refusal, anti-bot), `failed` (HTTP error, rate limit, no text found), `skipped` (proprietary source, headline only), `expired` |
+| `source_text_error` | reason when not `ok` |
+| `source_text_fetched_at`, `source_text_expires_at` | timing |
+
+Needs the `articles:write` key. A fresh result is returned from storage without contacting the publisher again; add `?refresh=true` to refetch. `failed` is retried on the next call, `blocked` and `skipped` are not until they expire. Later reads of `GET /v1/partner/articles/{id}` return the same text until it expires, after which it is purged. The text is for processing only: it never changes `processing`, is not in list results, and is never shown on the public site. Your worker then PATCHes its summary back as in section 5.
+
 ## 6. Errors
 
 Errors are RFC 7807 JSON (`type`, `title`, `status`, `detail`, `instance`).

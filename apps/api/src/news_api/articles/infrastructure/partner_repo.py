@@ -35,7 +35,13 @@ LIST_COLUMNS = f"""
 """
 
 DETAIL_COLUMNS = (
-    LIST_COLUMNS + ", a.excerpt, a.summary, a.summary_language, a.content, a.content_updated_at"
+    LIST_COLUMNS
+    + """, a.excerpt, a.summary, a.summary_language, a.content, a.content_updated_at,
+    CASE WHEN a.source_text_expires_at > now() THEN a.source_text END AS source_text,
+    CASE WHEN a.source_text_status IS NULL THEN NULL
+         WHEN a.source_text_expires_at <= now() THEN 'expired'
+         ELSE a.source_text_status END AS source_text_status,
+    a.source_text_error, a.source_text_fetched_at, a.source_text_expires_at"""
 )
 
 
@@ -196,3 +202,58 @@ async def write_back(
     if not row:
         raise NotFound("Article not found.")
     return row
+
+
+async def source_text_context(article_id: str) -> dict[str, Any] | None:
+    """What a fetch needs: the page URL, the source's licence and cached state."""
+    return await fetch_one(
+        """
+        SELECT a.id, a.canonical_url, a.source_text_status AS status,
+               a.source_text_expires_at AS expires_at,
+               (a.source_text_expires_at > now()) AS fresh,
+               s.licence_type, COALESCE(s.allow_http, FALSE) AS allow_http
+        FROM articles a LEFT JOIN sources s ON s.id = a.source_id
+        WHERE a.id = CAST(:id AS uuid)
+        """,
+        {"id": article_id},
+    )
+
+
+async def store_source_text(
+    article_id: str, *, status: str, text_value: str | None, error: str | None, ttl_days: int
+) -> None:
+    async with session_scope() as session:
+        await session.execute(
+            text(
+                """
+                UPDATE articles SET
+                    source_text = :text_value,
+                    source_text_status = :status,
+                    source_text_error = :error,
+                    source_text_fetched_at = now(),
+                    source_text_expires_at = now() + make_interval(days => :days)
+                WHERE id = CAST(:id AS uuid)
+                """
+            ),
+            {
+                "id": article_id,
+                "status": status,
+                "text_value": text_value,
+                "error": error,
+                "days": ttl_days,
+            },
+        )
+
+
+async def purge_expired_source_text() -> int:
+    """Delete fetched text past its expiry. Returns the number of articles cleared."""
+    async with session_scope() as session:
+        result = await session.execute(
+            text(
+                """
+                UPDATE articles SET source_text = NULL
+                WHERE source_text IS NOT NULL AND source_text_expires_at <= now()
+                """
+            )
+        )
+        return int(getattr(result, "rowcount", 0) or 0)

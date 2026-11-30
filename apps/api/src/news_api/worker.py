@@ -14,6 +14,7 @@ from news_api.articles.application.queue import (
     recover_orphans,
     scheduler_tick,
 )
+from news_api.articles.infrastructure.partner_repo import purge_expired_source_text
 from news_api.offers.application.scheduler import offer_scheduler_tick
 from news_api.platform.cache import close_redis, get_redis
 from news_api.platform.db import dispose
@@ -47,6 +48,7 @@ async def run_worker() -> None:
     consumer = consumer_name()
     last_schedule = 0.0
     last_offer_schedule = 0.0
+    last_purge = 0.0
     try:
         while not stop.is_set():
             now = time.monotonic()
@@ -65,6 +67,14 @@ async def run_worker() -> None:
                     await offer_scheduler_tick()
                 except Exception as exc:
                     log.warning("worker.offer_scheduler_error", error=type(exc).__name__)
+            if now - last_purge >= 3600:
+                last_purge = now
+                try:
+                    purged = await purge_expired_source_text()
+                    if purged:
+                        log.info("worker.source_text_purged", articles=purged)
+                except Exception as exc:
+                    log.warning("worker.purge_error", error=type(exc).__name__)
             try:
                 await consume_once(consumer, block_ms=2000)
             except Exception as exc:
