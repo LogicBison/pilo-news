@@ -2,6 +2,8 @@
 
 ## Session status
 
+**Update 2026-11-30 (script-rendered fallbacks):** extractor now reads JSON-LD/`__NEXT_DATA__` `articleBody` and the AMP twin when the HTML has no text (SPEC R20); api suite and ruff/mypy green; uncommitted. No headless browser.
+
 **Update 2026-11-30 (text fetch):** on-request temporary source text built, uncommitted: migration `025`, `page_fetcher.py`, `text_extract.py` (stdlib, no AI), `POST /v1/partner/articles/{id}/source-text` (`articles:write`), 7-day TTL (`SOURCE_TEXT_TTL_DAYS`) + hourly purge in the worker. robots + pacing + SSRF guard reused; proprietary sources skipped; no VPN/proxy anywhere (owner asked). Gates: api **338 passed**, ruff/format/mypy clean, migration re-run 0; live dev fetch of a real FreightWaves page returned text. Not run: touch-scope/blast-radius, MOD-06. Heuristic extractor only (trafilatura needs protected `pyproject.toml`). Smoke key from earlier still in dev DB.
 
 **Update 2026-11-30 (later):** admin UI now issues scoped keys - API keys tab has rate limit, scope checkboxes, scopes + revoked state in the list, and a connect snippet (`AdminConsole.tsx`, 9 message keys EN=ES). Gates: `pnpm run check` (645 keys), lint, tsc clean; new e2e "partner key with scopes" passed in the web container (creates a key through the UI, lists via `/api/proxy` 200, no key 401). Not run: full e2e suite and axe on the keys tab. Uncommitted.

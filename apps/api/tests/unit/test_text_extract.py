@@ -45,3 +45,41 @@ def test_entities_are_decoded_and_length_is_capped() -> None:
     assert "Fish & chips — " in extract_text(html)
     huge = "<article>" + f"<p>{BODY}</p>".replace(BODY, BODY + " x") * 1 + "</article>"
     assert len(extract_text(huge)) <= 200_000
+
+
+def test_embedded_json_ld_article_body_is_used_for_script_rendered_pages() -> None:
+    from news_api.articles.infrastructure.text_extract import extract_embedded_text
+
+    body = " ".join(["Server-supplied article sentence."] * 12)
+    html = (
+        '<html><body><div id="root"></div>'
+        '<script type="application/ld+json">'
+        + '{"@graph":[{"@type":"NewsArticle","articleBody":"'
+        + body
+        + '"}]}'
+        + "</script>"
+        '<script type="application/json" id="__NEXT_DATA__">{"props":{"x":'
+        '{"articleBody":"<p>' + body + " More</p>" + '"}}}</script></body></html>'
+    )
+    assert extract_text(html) == ""
+    text = extract_embedded_text(html)
+    assert "Server-supplied article sentence." in text
+    assert "<p>" not in text
+
+
+def test_embedded_text_ignores_short_and_malformed_data() -> None:
+    from news_api.articles.infrastructure.text_extract import extract_embedded_text
+
+    html = (
+        '<script type="application/ld+json">{not json</script>'
+        '<script type="application/ld+json">{"articleBody":"too short"}</script>'
+    )
+    assert extract_embedded_text(html) == ""
+
+
+def test_amp_twin_is_discovered_and_resolved() -> None:
+    from news_api.articles.infrastructure.text_extract import find_amp_url
+
+    html = '<head><link href="/amp/story" rel="amphtml"></head>'
+    assert find_amp_url(html, "https://pub.example/news/story") == "https://pub.example/amp/story"
+    assert find_amp_url("<head></head>", "https://pub.example/") is None

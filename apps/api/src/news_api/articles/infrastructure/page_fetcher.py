@@ -7,6 +7,7 @@ for the partner processing worker only; nothing here republishes it.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
@@ -23,12 +24,17 @@ from news_api.articles.infrastructure.fetcher import (
     validate_fetch_url,
 )
 from news_api.articles.infrastructure.politeness import USER_AGENT, is_challenge, robots_allowed
-from news_api.articles.infrastructure.text_extract import extract_text
+from news_api.articles.infrastructure.text_extract import (
+    extract_embedded_text,
+    extract_text,
+    find_amp_url,
+)
 from news_api.platform.settings import get_settings
 
 log = structlog.get_logger(__name__)
 
 HTML_TYPES = ("text/html", "application/xhtml+xml")
+AMP_MAX_WAIT_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -52,85 +58,108 @@ def _decode(body: bytes, content_type: str | None) -> str:
         return body.decode("utf-8", errors="replace")
 
 
+async def _fetch_html(
+    http: httpx.AsyncClient, url: str, *, allow_http: bool, wait_up_to: float = 0.0
+) -> tuple[PageResult | None, str, str]:
+    """One polite page download: ``(refusal, html, final_url)``; refusal is None on success."""
+    permit_private = get_settings().ssrf_allow_private
+    ledger = get_ledger()
+    headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml;q=0.9"}
+    redirects = 0
+    while True:
+        host = urlsplit(url).hostname or ""
+        try:
+            allowed, crawl_delay = await robots_allowed(
+                url,
+                client=http,
+                validator=lambda candidate: validate_fetch_url(
+                    candidate, allow_http=allow_http, allow_private=permit_private
+                ),
+            )
+        except ValueError as exc:
+            return PageResult("blocked", error=str(exc)), "", url
+        if not allowed:
+            return PageResult("blocked", error="robots.txt disallows this page"), "", url
+        decision = await ledger.decide(host, crawl_delay=crawl_delay)
+        if not decision.allowed and decision.note == "floor" and decision.wait_s <= wait_up_to:
+            # The polite gap between two requests to one host is shorter than we are
+            # willing to wait here: honour it, then ask again.
+            await asyncio.sleep(decision.wait_s + 0.05)
+            decision = await ledger.decide(host, crawl_delay=crawl_delay)
+        if not decision.allowed:
+            wait = int(decision.wait_s)
+            error = f"rate limited ({decision.reason}); retry in {wait}s"
+            return PageResult("failed", error=error), "", url
+        try:
+            request_url, host_headers, extensions = await _pin_to_address(
+                url, allow_http=allow_http, allow_private=permit_private
+            )
+        except ValueError as exc:
+            return PageResult("blocked", error=str(exc)), "", url
+        async with http.stream(
+            "GET", request_url, headers={**headers, **host_headers}, extensions=extensions
+        ) as response:
+            status = response.status_code
+            if status in (301, 302, 303, 307, 308):
+                location = response.headers.get("location")
+                if not location or redirects >= MAX_REDIRECTS:
+                    return PageResult("failed", error="bad or too many redirects"), "", url
+                redirects += 1
+                url = urljoin(url, location)
+                continue
+            if status in (401, 403):
+                body = await _read_capped(response)
+                await ledger.record(host, "challenge" if is_challenge(body) else "denied")
+                refusal = PageResult("blocked", error=f"publisher refused access (http {status})")
+                return refusal, "", url
+            if status in (429, 503):
+                await ledger.record(host, "rate_limited")
+                error = f"http {status}: publisher asked us to slow down"
+                return PageResult("failed", error=error), "", url
+            if status >= 400:
+                await ledger.record(host, "http_4xx" if status < 500 else "http_5xx")
+                return PageResult("failed", error=f"http {status}"), "", url
+            body = await _read_capped(response)
+            declared = response.headers.get("content-type") or ""
+            if is_challenge(body):
+                await ledger.record(host, "challenge")
+                return PageResult("blocked", error="anti-bot challenge page"), "", url
+            await ledger.record(host, "ok")
+            if declared and not declared.lower().startswith(HTML_TYPES):
+                kind = declared.split(";")[0]
+                return PageResult("failed", error=f"not an HTML page ({kind})"), "", url
+            return None, _decode(body, declared), url
+
+
 async def fetch_page_text(
     url: str,
     *,
     allow_http: bool = False,
     client: httpx.AsyncClient | None = None,
 ) -> PageResult:
-    settings = get_settings()
-    permit_private = settings.ssrf_allow_private
-    ledger = get_ledger()
+    """Page text by rule, in order: the HTML itself, data embedded in it, its AMP twin.
+
+    Scripts are never executed. Paywalls, logins and anti-bot challenges stay
+    refusals; none of the fallbacks tries to get around them.
+    """
     http = client or httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False)
-    headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml;q=0.9"}
-    redirects = 0
     try:
-        while True:
-            host = urlsplit(url).hostname or ""
-            try:
-                allowed, crawl_delay = await robots_allowed(
-                    url,
-                    client=http,
-                    validator=lambda candidate: validate_fetch_url(
-                        candidate, allow_http=allow_http, allow_private=permit_private
-                    ),
-                )
-            except ValueError as exc:
-                return PageResult("blocked", error=str(exc))
-            if not allowed:
-                return PageResult("blocked", error="robots.txt disallows this page")
-            decision = await ledger.decide(host, crawl_delay=crawl_delay)
-            if not decision.allowed:
-                return PageResult(
-                    "failed",
-                    error=f"rate limited ({decision.reason}); retry in {int(decision.wait_s)}s",
-                )
-            try:
-                request_url, host_headers, extensions = await _pin_to_address(
-                    url, allow_http=allow_http, allow_private=permit_private
-                )
-            except ValueError as exc:
-                return PageResult("blocked", error=str(exc))
-            async with http.stream(
-                "GET", request_url, headers={**headers, **host_headers}, extensions=extensions
-            ) as response:
-                status = response.status_code
-                if status in (301, 302, 303, 307, 308):
-                    location = response.headers.get("location")
-                    if not location or redirects >= MAX_REDIRECTS:
-                        return PageResult("failed", error="bad or too many redirects")
-                    redirects += 1
-                    url = urljoin(url, location)
-                    continue
-                if status in (401, 403):
-                    body = await _read_capped(response)
-                    await ledger.record(host, "challenge" if is_challenge(body) else "denied")
-                    return PageResult("blocked", error=f"publisher refused access (http {status})")
-                if status in (429, 503):
-                    await ledger.record(host, "rate_limited")
-                    return PageResult(
-                        "failed", error=f"http {status}: publisher asked us to slow down"
-                    )
-                if status >= 400:
-                    await ledger.record(host, "http_4xx" if status < 500 else "http_5xx")
-                    return PageResult("failed", error=f"http {status}")
-                body = await _read_capped(response)
-                declared = response.headers.get("content-type") or ""
-                if is_challenge(body):
-                    await ledger.record(host, "challenge")
-                    return PageResult("blocked", error="anti-bot challenge page")
-                if declared and not declared.lower().startswith(HTML_TYPES):
-                    await ledger.record(host, "ok")
-                    return PageResult(
-                        "failed", error=f"not an HTML page ({declared.split(';')[0]})"
-                    )
-                await ledger.record(host, "ok")
-                text = extract_text(_decode(body, declared))
-                if not text:
-                    return PageResult(
-                        "failed", error="no article text found (paywall or script-rendered page)"
-                    )
-                return PageResult("ok", text=text)
+        refusal, html, final_url = await _fetch_html(http, url, allow_http=allow_http)
+        if refusal:
+            return refusal
+        text = extract_text(html) or extract_embedded_text(html)
+        if text:
+            return PageResult("ok", text=text)
+        amp_url = find_amp_url(html, final_url)
+        if amp_url and amp_url != final_url:
+            refusal, amp_html, _ = await _fetch_html(
+                http, amp_url, allow_http=allow_http, wait_up_to=AMP_MAX_WAIT_S
+            )
+            if refusal is None:
+                text = extract_text(amp_html) or extract_embedded_text(amp_html)
+                if text:
+                    return PageResult("ok", text=text)
+        return PageResult("failed", error="no article text found (paywall or script-rendered page)")
     except (httpx.HTTPError, ValueError) as exc:
         log.info("page_fetch.error", host=urlsplit(url).hostname, error=type(exc).__name__)
         return PageResult("failed", error=f"fetch failed: {type(exc).__name__}")

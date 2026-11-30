@@ -237,3 +237,62 @@ async def test_page_fetch_classifies_refusals_and_stubs(client, open_network) ->
 async def test_page_fetch_refuses_private_addresses(client) -> None:
     result = await page_fetcher.fetch_page_text("https://127.0.0.1/story")
     assert result.status == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_page_fetch_falls_back_to_embedded_data_and_amp(client, open_network) -> None:
+    sentence = "Server supplied sentence for the reader. "
+    shell = (
+        '<html><head><link rel="amphtml" href="/amp/story"></head>'
+        '<body><div id="root"></div></body></html>'
+    )
+    ld = (
+        '<html><body><div id="root"></div><script type="application/ld+json">'
+        '{"@type":"NewsArticle","articleBody":"' + sentence * 10 + '"}</script></body></html>'
+    )
+    html = {"content-type": "text/html"}
+    robots = httpx.Response(404)
+
+    embedded = mock_client(
+        {"/robots.txt": robots, "/s": httpx.Response(200, text=ld, headers=html)}
+    )
+    result = await page_fetcher.fetch_page_text("https://ld-pub.example.net/s", client=embedded)
+    assert result.status == "ok" and "Server supplied sentence" in result.text
+
+    amp = mock_client(
+        {
+            "/robots.txt": robots,
+            "/story": httpx.Response(200, text=shell, headers=html),
+            "/amp/story": httpx.Response(200, text=PAGE, headers=html),
+        }
+    )
+    result = await page_fetcher.fetch_page_text("https://amp-pub.example.net/story", client=amp)
+    assert result.status == "ok" and "A full paragraph" in result.text
+
+    empty = mock_client(
+        {"/robots.txt": robots, "/story": httpx.Response(200, text=shell, headers=html)}
+    )
+    result = await page_fetcher.fetch_page_text("https://none-pub.example.net/story", client=empty)
+    assert result.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_amp_twin_still_obeys_robots(client, open_network) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /amp/\n")
+        return httpx.Response(
+            200,
+            text='<head><link rel="amphtml" href="/amp/story"></head><body></body>',
+            headers={"content-type": "text/html"},
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    result = await page_fetcher.fetch_page_text(
+        "https://amprobots-pub.example.net/story", client=http
+    )
+    assert result.status == "failed"
+    assert "/amp/story" not in seen

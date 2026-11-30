@@ -7,8 +7,10 @@ navigation, scripts, forms, comments, share bars and other boilerplate.
 
 from __future__ import annotations
 
+import json
 import re
 from html.parser import HTMLParser
+from urllib.parse import urljoin
 
 MAX_CHARS = 200_000
 MIN_CHARS = 200  # below this the page is a stub, a paywall or script-rendered
@@ -107,3 +109,54 @@ def extract_text(html: str) -> str:
         return ""
     unique = list(dict.fromkeys(paragraphs))
     return "\n\n".join(unique)[:MAX_CHARS].strip()
+
+
+_JSON_SCRIPT = re.compile(
+    r"<script[^>]*type=[\"']application/(?:ld\+)?json[\"'][^>]*>(.*?)</script>",
+    re.IGNORECASE | re.DOTALL,
+)
+_AMP_LINK = re.compile(r"<link\b[^>]*rel=[\"']amphtml[\"'][^>]*>", re.IGNORECASE)
+_HREF = re.compile(r"href=[\"']([^\"']+)[\"']", re.IGNORECASE)
+
+
+def _bodies(node: object) -> list[str]:
+    """Every `articleBody` string in a decoded JSON document (JSON-LD, Next.js data)."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "articleBody" and isinstance(value, str):
+                found.append(value)
+            else:
+                found += _bodies(value)
+    elif isinstance(node, list):
+        for item in node:
+            found += _bodies(item)
+    return found
+
+
+def extract_embedded_text(html: str) -> str:
+    """Article text shipped as data inside the page, for script-rendered sites.
+
+    Reads `articleBody` from JSON-LD and embedded JSON state. Nothing is executed.
+    """
+    best = ""
+    for match in _JSON_SCRIPT.finditer(html):
+        try:
+            document = json.loads(match.group(1))
+        except ValueError:
+            continue
+        for body in _bodies(document):
+            text = extract_text(f"<article>{body}</article>") if "<" in body else ""
+            if not text:
+                text = re.sub(r"[ \t]+", " ", body).strip()
+                text = re.sub(r"\n{3,}", "\n\n", text)
+            if len(text) >= MIN_CHARS and len(text) > len(best):
+                best = text
+    return best[:MAX_CHARS]
+
+
+def find_amp_url(html: str, base_url: str) -> str | None:
+    """The page's declared AMP twin, which is usually server-rendered."""
+    tag = _AMP_LINK.search(html)
+    href = _HREF.search(tag.group(0)) if tag else None
+    return urljoin(base_url, href.group(1)) if href else None

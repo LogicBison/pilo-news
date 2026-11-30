@@ -118,6 +118,8 @@ The API fetches the page politely (robots.txt, per-host pacing, bot User-Agent),
 | `source_text_error` | reason when not `ok` |
 | `source_text_fetched_at`, `source_text_expires_at` | timing |
 
+Script-rendered pages are handled without running scripts: if the HTML has no text the API reads article data embedded in the page (JSON-LD, `__NEXT_DATA__`), then the page's AMP version. Paywalled or login-only pages still return `failed`/`blocked`.
+
 Needs the `articles:write` key. A fresh result is returned from storage without contacting the publisher again; add `?refresh=true` to refetch. `failed` is retried on the next call, `blocked` and `skipped` are not until they expire. Later reads of `GET /v1/partner/articles/{id}` return the same text until it expires, after which it is purged. The text is for processing only: it never changes `processing`, is not in list results, and is never shown on the public site. Your worker then PATCHes its summary back as in section 5.
 
 ## 6. Errors
