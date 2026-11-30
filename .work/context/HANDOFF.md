@@ -2,6 +2,8 @@
 
 ## Session status
 
+**Update 2026-11-30 (ranking):** home feed, paged list, splash and related now rank by `score * 0.5^(hours since fetched_at / 72)` as of one instant (stored score is a snapshot; articles that left their feed kept a fresh-time score, so Nov-8 items outranked Nov-27 ones). List cursor is now v2 (carries `as_of`, unrounded score); v1 cursors are refused (400 `invalid-cursor`), clients restart paging. Feed cards and partner DTO now expose `score`, `fetched_at`, `pinned` (cards). api **346 passed**, ruff/mypy clean. Not run: touch-scope/blast-radius, MOD-06; not deployed; prd scores not inspected (cause inferred from code).
+
 **Update 2026-11-30 (script-rendered fallbacks):** extractor now reads JSON-LD/`__NEXT_DATA__` `articleBody` and the AMP twin when the HTML has no text (SPEC R20); api suite and ruff/mypy green; uncommitted. No headless browser.
 
 **Update 2026-11-30 (text fetch):** on-request temporary source text built, uncommitted: migration `025`, `page_fetcher.py`, `text_extract.py` (stdlib, no AI), `POST /v1/partner/articles/{id}/source-text` (`articles:write`), 7-day TTL (`SOURCE_TEXT_TTL_DAYS`) + hourly purge in the worker. robots + pacing + SSRF guard reused; proprietary sources skipped; no VPN/proxy anywhere (owner asked). Gates: api **338 passed**, ruff/format/mypy clean, migration re-run 0; live dev fetch of a real FreightWaves page returned text. Not run: touch-scope/blast-radius, MOD-06. Heuristic extractor only (trafilatura needs protected `pyproject.toml`). Smoke key from earlier still in dev DB.

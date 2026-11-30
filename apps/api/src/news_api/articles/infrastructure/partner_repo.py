@@ -31,7 +31,7 @@ PROCESSING_SQL = """(CASE
 LIST_COLUMNS = f"""
     a.id, i.slug AS industry, a.language, a.title, a.canonical_url, a.publisher,
     a.published_at, a.fetched_at, a.updated_at, a.status, a.summary_source,
-    a.revision, a.source_id, {PROCESSING_SQL} AS processing
+    a.revision, a.source_id, a.score, {PROCESSING_SQL} AS processing
 """
 
 DETAIL_COLUMNS = (

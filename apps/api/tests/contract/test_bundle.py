@@ -98,3 +98,18 @@ async def test_bundle_is_channel_isolated(client) -> None:
     assert {item["id"] for item in legal["items"]}.isdisjoint(
         {item["id"] for item in financial["items"]}
     )
+
+
+@pytest.mark.asyncio
+async def test_feed_cards_expose_ranking_inputs(client, admin_client) -> None:
+    ranked = await add_article(title="Ranked story", canonical_suffix="-rk", score=2.5)
+    pinned = await add_article(title="Pinned story", canonical_suffix="-pn", score=1.0)
+    await admin_client.post(
+        "/v1/admin/pins", json={"article_id": pinned["id"], "position": 1, "weight": 5}
+    )
+    items = (await client.get("/v1/news/bundle?industry=legal&locale=en")).json()["data"]["items"]
+    by_id = {item["id"]: item for item in items}
+    assert by_id[ranked["id"]]["pinned"] is False
+    assert by_id[pinned["id"]]["pinned"] is True
+    assert isinstance(by_id[ranked["id"]]["score"], float)
+    assert by_id[ranked["id"]]["fetched_at"].endswith("Z")

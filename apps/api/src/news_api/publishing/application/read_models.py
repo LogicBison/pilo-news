@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from news_api.channels.domain.theme import Channel
 from news_api.platform.cache import get_json
-from news_api.platform.clock import now_iso
+from news_api.platform.clock import now_iso, utcnow
 from news_api.platform.config import scoring_config
 from news_api.platform.i18n import normalize_locale
 from news_api.publishing.infrastructure import repo
+
+
+def half_life_hours() -> float:
+    return float(scoring_config().get("recency", {}).get("half_life_hours", 72) or 72)
 
 
 def envelope(data: Any, meta: dict[str, Any]) -> dict[str, Any]:
@@ -52,6 +57,10 @@ def retention_days(channel: Channel) -> int:
     return max(channel.retention_days, configured)
 
 
+def iso_z(value: Any) -> str | None:
+    return value.isoformat().replace("+00:00", "Z") if hasattr(value, "isoformat") else None
+
+
 def card(row: dict[str, Any], topics: list[dict[str, str]]) -> dict[str, Any]:
     published = row["published_at"]
     return {
@@ -68,6 +77,10 @@ def card(row: dict[str, Any], topics: list[dict[str, str]]) -> dict[str, Any]:
         "language": str(row["language"]),
         "verification": str(row.get("verification") or "trusted-source"),
         "corroboration": int(row.get("corroboration") or 1),
+        # Ranking inputs, exposed so the ordering can be audited from outside.
+        "score": round(float(row.get("score") or 0.0), 4),
+        "fetched_at": iso_z(row.get("fetched_at")),
+        "pinned": bool(row.get("pinned", False)),
     }
 
 
@@ -81,12 +94,13 @@ async def list_page(
     *,
     locale: str | None,
     limit: int,
-    cursor: tuple[float, Any, str] | None,
+    cursor: tuple[float, Any, str, datetime] | None,
     topic: str | None,
     query: str | None,
     request_id: str,
 ) -> dict[str, Any]:
     requested, language, fallback = await resolve_language(channel, locale)
+    rank_time = utcnow()
     rows = await repo.list_articles(
         industry_id=channel.id,
         language=language,
@@ -94,7 +108,9 @@ async def list_page(
         limit=limit,
         topic=topic,
         query=query,
-        cursor=cursor,
+        cursor=cursor[:3] if cursor else None,
+        as_of=cursor[3] if cursor else rank_time,
+        half_life_hours=half_life_hours(),
     )
     has_more = len(rows) > limit
     page = rows[:limit]
@@ -103,7 +119,12 @@ async def list_page(
     next_cursor = None
     if has_more and page:
         last = page[-1]
-        next_cursor = encode_cursor(float(last["score"]), last["published_at"], str(last["id"]))
+        next_cursor = encode_cursor(
+            float(last["rank_score"]),
+            last["published_at"],
+            str(last["id"]),
+            cursor[3] if cursor else rank_time,
+        )
     meta = base_meta(
         request_id=request_id,
         locale=requested,
@@ -131,6 +152,8 @@ async def article_detail(
         language=language,
         retention_days=retention_days(channel),
         article_id=article_id,
+        as_of=utcnow(),
+        half_life_hours=half_life_hours(),
     )
     item = (await cards([row], requested))[0]
     item["related"] = await cards(related_rows, requested)
@@ -145,6 +168,8 @@ async def splash(channel: Channel, *, locale: str | None, request_id: str) -> di
         language=language,
         retention_days=retention_days(channel),
         limit=4,
+        as_of=utcnow(),
+        half_life_hours=half_life_hours(),
     )
     items = await cards(rows, requested)
     data = {"lead": items[0] if items else None, "favorites": items[1:4]}
@@ -166,6 +191,8 @@ async def bundle(channel: Channel, *, locale: str | None, request_id: str) -> di
         language=language,
         retention_days=retention,
         limit=max_items,
+        as_of=utcnow(),
+        half_life_hours=half_life_hours(),
     )
     items = await cards(rows, requested)
     total = await repo.count_visible(channel.id, language, retention)

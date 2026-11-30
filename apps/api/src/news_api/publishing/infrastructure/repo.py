@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -16,11 +17,28 @@ VISIBLE_GUARD = """
 """
 
 
-def _article_select() -> str:
-    return """
+# The stored score is a snapshot taken when the article was last scored. Ranking
+# on the snapshot lets an article that left its feed keep a fresh-time score for
+# weeks, so rank on the snapshot decayed since `fetched_at`, as of one instant.
+# A re-fetched article is re-scored with its own age and has `fetched_at = now`,
+# so it is not decayed twice. `as_of` is fixed per request (and carried in the
+# paging cursor) so the order cannot shift between pages.
+EFFECTIVE_SCORE = (
+    "(a.score * power(0.5, GREATEST(0.0, "
+    "extract(epoch FROM (CAST(:as_of AS timestamptz) - a.fetched_at))) "
+    "/ 3600.0 / :half_life))"
+)
+
+
+def _rank_params(as_of: datetime, half_life_hours: float) -> dict[str, Any]:
+    return {"as_of": as_of, "half_life": max(1.0, float(half_life_hours))}
+
+
+def _article_select(extra: str = "") -> str:
+    return f"""
     SELECT a.id, a.title, a.excerpt, a.summary, a.canonical_url, a.publisher,
            a.published_at, a.language, a.corroboration, a.corroborating_sources,
-           a.verification, a.is_seed, a.score
+           a.verification, a.is_seed, a.score, a.fetched_at{extra}
     FROM articles a
     LEFT JOIN sources s ON s.id = a.source_id
     """
@@ -89,7 +107,7 @@ def _filters(
         params["query"] = query
     if cursor:
         clauses.append(
-            "(a.score, a.published_at, a.id) < "
+            f"({EFFECTIVE_SCORE}, a.published_at, a.id) < "
             "(:cursor_score, :cursor_published, CAST(:cursor_id AS uuid))"
         )
         params["cursor_score"] = cursor[0]
@@ -107,6 +125,8 @@ async def list_articles(
     topic: str | None = None,
     query: str | None = None,
     cursor: tuple[float, Any, str] | None = None,
+    as_of: datetime,
+    half_life_hours: float,
 ) -> list[dict[str, Any]]:
     where, params = _filters(
         industry_id=industry_id,
@@ -117,11 +137,12 @@ async def list_articles(
         cursor=cursor,
     )
     params["limit"] = limit + 1
+    params.update(_rank_params(as_of, half_life_hours))
     rows = await fetch_all(
         f"""
-        {_article_select()}
+        {_article_select(f", {EFFECTIVE_SCORE} AS rank_score")}
         WHERE a.industry_id = CAST(:industry_id AS uuid) AND {where}
-        ORDER BY a.score DESC, a.published_at DESC, a.id DESC
+        ORDER BY rank_score DESC, a.published_at DESC, a.id DESC
         LIMIT :limit
         """,
         params,
@@ -158,6 +179,8 @@ async def related_articles(
     retention_days: int,
     article_id: str,
     limit: int = 3,
+    as_of: datetime,
+    half_life_hours: float,
 ) -> list[dict[str, Any]]:
     rows = await fetch_all(
         f"""
@@ -165,10 +188,11 @@ async def related_articles(
         WHERE a.industry_id = CAST(:industry_id AS uuid)
           AND a.id <> CAST(:article_id AS uuid)
           AND {VISIBLE_GUARD}
-        ORDER BY a.score DESC, a.published_at DESC, a.id DESC
+        ORDER BY {EFFECTIVE_SCORE} DESC, a.published_at DESC, a.id DESC
         LIMIT :limit
         """,
         {
+            **_rank_params(as_of, half_life_hours),
             "industry_id": industry_id,
             "article_id": article_id,
             "language": language,
@@ -180,18 +204,25 @@ async def related_articles(
 
 
 async def bundle_articles(
-    *, industry_id: str, language: str, retention_days: int, limit: int
+    *,
+    industry_id: str,
+    language: str,
+    retention_days: int,
+    limit: int,
+    as_of: datetime,
+    half_life_hours: float,
 ) -> list[dict[str, Any]]:
     rows = await fetch_all(
         f"""
-        {_article_select()}
+        {_article_select(", (p.id IS NOT NULL) AS pinned")}
         LEFT JOIN pins p ON p.article_id = a.id AND p.pin_expires_at > now()
         WHERE a.industry_id = CAST(:industry_id AS uuid) AND {VISIBLE_GUARD}
         ORDER BY (p.id IS NOT NULL) DESC, p.position ASC NULLS LAST,
-                 a.score DESC, a.published_at DESC, a.id DESC
+                 {EFFECTIVE_SCORE} DESC, a.published_at DESC, a.id DESC
         LIMIT :limit
         """,
         {
+            **_rank_params(as_of, half_life_hours),
             "industry_id": industry_id,
             "language": language,
             "retention_days": retention_days,

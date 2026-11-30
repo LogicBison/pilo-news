@@ -177,3 +177,48 @@ async def test_unknown_locale_and_query_params(client) -> None:
     response = await client.get("/v1/industries?foo=bar")
     assert response.status_code == 400
     assert response.json()["type"].endswith("/invalid-query")
+
+
+@pytest.mark.asyncio
+async def test_stale_high_score_no_longer_outranks_a_fresher_article(client) -> None:
+    """A snapshot score taken weeks ago must decay; it may not pin an old article on top."""
+    from news_api.platform.db import execute
+
+    old = await add_article(title="Old frozen high score", canonical_suffix="-old", score=3.0)
+    fresh = await add_article(title="Fresh moderate score", canonical_suffix="-fresh", score=2.0)
+    await execute(
+        "UPDATE articles SET fetched_at = now() - interval '20 days' WHERE id = CAST(:id AS uuid)",
+        {"id": old["id"]},
+    )
+    bundle = (await client.get("/v1/news/bundle?industry=legal&locale=en")).json()["data"]
+    assert [item["id"] for item in bundle["items"][:2]] == [fresh["id"], old["id"]]
+    listing = (await client.get("/v1/news?industry=legal&locale=en")).json()["data"]
+    assert [item["id"] for item in listing[:2]] == [fresh["id"], old["id"]]
+
+
+@pytest.mark.asyncio
+async def test_paging_walks_every_article_once_with_decayed_ranking(client) -> None:
+    from news_api.platform.db import execute
+
+    ids = []
+    for index in range(5):
+        article = await add_article(
+            title=f"Decay paged story {index}", canonical_suffix=f"-d{index}", score=2.0 + index / 7
+        )
+        ids.append(article["id"])
+        await execute(
+            "UPDATE articles SET fetched_at = now() - make_interval(hours => :h) "
+            "WHERE id = CAST(:id AS uuid)",
+            {"id": article["id"], "h": index * 13},
+        )
+    seen: list[str] = []
+    cursor = ""
+    for _ in range(8):
+        suffix = f"&cursor={cursor}" if cursor else ""
+        body = (await client.get(f"/v1/news?industry=legal&locale=en&limit=2{suffix}")).json()
+        seen += [item["id"] for item in body["data"]]
+        cursor = body["meta"]["next_cursor"]
+        if not cursor:
+            break
+    assert len(seen) == len(set(seen)) == 5
+    assert set(seen) == set(ids)

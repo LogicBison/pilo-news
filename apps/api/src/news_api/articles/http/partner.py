@@ -152,6 +152,7 @@ def article_dto(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
         "summary_source": row["summary_source"],
         "source_id": str(row["source_id"]) if row["source_id"] else None,
         "revision": int(row["revision"]),
+        "score": round(float(row["score"]), 4),
     }
     if detail:
         data.update(

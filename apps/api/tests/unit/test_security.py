@@ -1,3 +1,5 @@
+import base64
+
 import pytest
 
 from news_api.platform.clock import utcnow
@@ -15,10 +17,11 @@ from news_api.platform.security import (
 
 def test_cursor_round_trip() -> None:
     now = utcnow()
-    token = encode_cursor(1.25, now, "00000000-0000-0000-0000-000000000001")
+    token = encode_cursor(1.2345678901, now, "00000000-0000-0000-0000-000000000001", now)
     cursor = decode_cursor(token)
     assert cursor is not None
-    assert cursor.score == 1.25
+    assert cursor.score == 1.2345678901
+    assert cursor.as_of == now
     assert cursor.article_id == "00000000-0000-0000-0000-000000000001"
 
 
@@ -27,6 +30,9 @@ def test_cursor_rejects_garbage() -> None:
         decode_cursor("not-a-cursor")
     with pytest.raises(InvalidCursor):
         decode_cursor("x" * 600)
+    legacy = base64.urlsafe_b64encode(b'{"v":1,"s":1,"p":"2026-01-01T00:00:00+00:00","i":"x"}')
+    with pytest.raises(InvalidCursor):
+        decode_cursor(legacy.decode().rstrip("="))
 
 
 def test_api_key_hash_is_deterministic_and_prefixed() -> None:

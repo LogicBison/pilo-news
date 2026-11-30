@@ -62,7 +62,9 @@ async def list_news(request: Request) -> Any:
         if len(query) < 3 or len(query) > 64:
             raise InvalidQuery("q must be between 3 and 64 characters.")
     cursor = decode_cursor(request.query_params.get("cursor"))
-    cursor_tuple = (cursor.score, cursor.published_at, cursor.article_id) if cursor else None
+    cursor_tuple = (
+        (cursor.score, cursor.published_at, cursor.article_id, cursor.as_of) if cursor else None
+    )
     body = await read_models.list_page(
         channel,
         locale=normalize_locale(request.query_params.get("locale")),
