@@ -2,6 +2,13 @@
 
 ## Session status
 
+**Closed:** 2026-11-30 - a publisher login wall is a failed source-text fetch, and HeraldFox labels the story paywalled once that result is stored. No ticket ref (owner: no ref). Not deployed.
+**Updated:** 2026-11-30
+**Repository state:** `main` carries the login-wall label in this close commit. Not deployed. No task registry, no `.work/active-ref`.
+**Recommended pick-up:** `.work/plans/NEXT.md` — deploy the fail-closed AI switch and this login-wall label.
+
+**Update 2026-11-30 (login wall):** a login form inside the article is now `failed` / `publisher login wall` (SPEC R21). Public cards expose `paywalled`, and HeraldFox shows "Paywalled" / "De pago" by the title (R22). Proven on the Diario Médico page for `005e3b97-3a48-5c3a-bfab-5ea4efd57c3b`: `text_chars 0`, `failure publisher login wall`. api tests for the extractor and the public card passed; web `tsc` and message check passed (646 keys). The label shows only after a source-text fetch stores that error. That article is not in the local database. Touch-scope and blast-radius were not run.
+
 **Update 2026-11-30 (ranking):** home feed, paged list, splash and related now rank by `score * 0.5^(hours since fetched_at / 72)` as of one instant (stored score is a snapshot; articles that left their feed kept a fresh-time score, so Nov-8 items outranked Nov-27 ones). List cursor is now v2 (carries `as_of`, unrounded score); v1 cursors are refused (400 `invalid-cursor`), clients restart paging. Feed cards and partner DTO now expose `score`, `fetched_at`, `pinned` (cards). api **346 passed**, ruff/mypy clean. Not run: touch-scope/blast-radius, MOD-06; not deployed; prd scores not inspected (cause inferred from code).
 
 **Update 2026-11-30 (script-rendered fallbacks):** extractor now reads JSON-LD/`__NEXT_DATA__` `articleBody` and the AMP twin when the HTML has no text (SPEC R20); api suite and ruff/mypy green; uncommitted. No headless browser.
@@ -14,7 +21,7 @@
 
 **Closed:** 2026-11-29 - partner article API was routed and not specced. Cursor co-author lines were stripped from six other repositories by a history rewrite and force-push. This repo had none. No commit was created here.
 
-**Updated:** 2026-11-29
+**Updated:** 2026-11-30
 
 **Repository state:** `main` is `10f27bc`, even with origin. Uncommitted: `.work/context/HANDOFF.md`, `.work/plans/NEXT.md`, and a `.cursorrules` axioms merge left out of the session scope. No task registry, no `.work/active-ref`.
 
@@ -336,6 +343,7 @@ Not verified: production HTTPS after the duplicate-directive fix (`nginx -t`, re
 
 | Date | Session | Artifacts |
 |------|---------|-----------|
+| 2026-11-30 | **Login wall labeled** | `text_extract.py` (`publisher login wall`), `page_fetcher.py`, public `paywalled` on the article card, HeraldFox "Paywalled" / "De pago" by the title. SPEC amendment 02 (R21, R22). Owner: no ticket ref. Not deployed. |
 | 2026-11-29 | **Partner article API routed, not specced. Co-author lines stripped elsewhere** | No code in this repo. Feeds are plain HTTP; the model key is only for summaries, desk briefs, picks, and offer drafts. Intake not run. Force-pushed rewritten history on `tools-teleprompt`, `system-billing`, `CODEIVA`, `pilo.ai.logicbison`, `tools-transcript`, `pilo.ai.ui.logicbison`. Repo search for `cursoragent@cursor.com` is 0 on each. Account search still listed 34 old SHAs, including `395c72a`, which has diverged from the new `pilo.ai.logicbison` main `cd4abcb`. |
 | 2026-11-26 | **AI spend leak hunt + fail-closed switch** | `ai_client.py` (env `AI_ENABLED` is the master switch over the admin row), `settings.py` (`ai_enabled` default `False`), `fetcher.py` + `provisioning/domain/profile.py` (source credentials only from `FEED_*`); tests `test_an_admin_override_cannot_enable_a_disabled_deployment`, `test_a_source_cannot_send_the_apps_own_secrets`, `test_a_profile_only_names_feed_secrets`. Gates: ruff/format/mypy clean, **306 passed**. Not deployed. Evidence: `tmp/20261125-spent20/` (untracked). |
 | 2026-11-16 | **provider-call log** | `ai_client.py` logs `ai.call` for every request that is sent. Key, prompt, and reply omitted. Tests: 401 logs one line; AI off logs none. Spend on `heraldfox-prd` still unattributed. Not deployed. |

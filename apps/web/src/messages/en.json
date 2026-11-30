@@ -60,6 +60,7 @@
     "notFoundBody": "This story may have left the 30-day archive or been removed.",
     "summaryUnavailable": "No summary is available for this story.",
     "attribution": "Headline and excerpt are shown for attribution. Full text remains with the publisher.",
+    "paywalled": "Paywalled",
     "sources": "sources",
     "summaryLabel": "Summary"
   },

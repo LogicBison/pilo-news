@@ -35,6 +35,7 @@ export interface ArticleCard {
   language: string;
   verification: string;
   corroboration: number;
+  paywalled?: boolean;
 }
 
 export interface ArticleDetail extends ArticleCard {

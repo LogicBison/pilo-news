@@ -1,12 +1,16 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-11-29 (partner article API parked; co-author lines stripped on six other repos; fail-closed switch still not on prd)
+**Updated:** 2026-11-30 (login-wall label committed; fail-closed switch still not on prd)
 
 ---
 
 ## Recommended next
 
-**Partner article API: built 2026-11-30, uncommitted** — review, commit, deploy with the fail-closed AI switch. (Was: spec it with `@feature-spec intake`.) Track each downloaded article through parsed, summary, and ready. An authenticated third party can list by filters (channel and status included), read one article, and write back title, content, and summary. Intake was not run.
+**Deploy** the fail-closed AI switch and the login-wall label (`git pull` + `./bin/start.sh --env prd up`). A source-text fetch that hits a login form stores `publisher login wall`; HeraldFox then shows Paywalled / De pago by the title. Not on prd until that deploy.
+
+**Done 2026-11-30:** login wall is a failed fetch (`publisher login wall`) and the public card carries `paywalled`. Owner said no ticket ref. Whole tree committed this close.
+
+**Partner article API: built** — deploy it with the fail-closed switch. Track each downloaded article through parsed, summary, and ready. An authenticated third party can list by filters (channel and status included), read one article, and write back title, content, and summary.
 
 **Done 2026-11-29:** Cursor `Co-authored-by` lines removed from the branch and tag tips of `PiloTracer/tools-teleprompt`, `system-billing`, `CODEIVA`, `pilo.ai.logicbison`, `tools-transcript`, and `pilo.ai.ui.logicbison`. This repo had none. Reset those local checkouts onto the new history. Do not merge. GitHub still serves some old SHAs by id.
 

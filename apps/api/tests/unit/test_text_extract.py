@@ -83,3 +83,42 @@ def test_amp_twin_is_discovered_and_resolved() -> None:
     html = '<head><link href="/amp/story" rel="amphtml"></head>'
     assert find_amp_url(html, "https://pub.example/news/story") == "https://pub.example/amp/story"
     assert find_amp_url("<head></head>", "https://pub.example/") is None
+
+
+def test_a_login_form_inside_the_article_is_a_login_wall() -> None:
+    from news_api.articles.infrastructure.text_extract import LOGIN_WALL, resolve_html
+
+    teaser = " ".join(["A short preview that sits inside the login block."] * 6)
+    html = f"""
+    <html><body>
+    <header><form class="login"><input type="password" name="nav"></form></header>
+    <article>
+      <div class="login-news"><p>{teaser}</p>
+      <form class="user-login-form"><input type="password" name="pass"></form></div>
+    </article>
+    </body></html>"""
+    assert resolve_html(html) == ("", LOGIN_WALL)
+
+
+def test_a_header_login_does_not_hide_the_article() -> None:
+    from news_api.articles.infrastructure.text_extract import resolve_html
+
+    html = f"""
+    <html><body>
+    <header><form class="login"><input type="password"></form></header>
+    <article><p>{BODY}</p></article>
+    </body></html>"""
+    text, failure = resolve_html(html)
+    assert failure is None
+    assert BODY in text
+
+
+def test_an_empty_shell_is_not_called_a_login_wall() -> None:
+    from news_api.articles.infrastructure.text_extract import resolve_html
+
+    assert resolve_html(
+        "<html><body><article><p>Enable JavaScript.</p></article></body></html>"
+    ) == (
+        "",
+        None,
+    )

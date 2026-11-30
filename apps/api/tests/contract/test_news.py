@@ -222,3 +222,35 @@ async def test_paging_walks_every_article_once_with_decayed_ranking(client) -> N
             break
     assert len(seen) == len(set(seen)) == 5
     assert set(seen) == set(ids)
+
+
+@pytest.mark.asyncio
+async def test_a_login_wall_is_paywalled_on_the_public_card(client) -> None:
+    from news_api.articles.infrastructure.text_extract import LOGIN_WALL
+    from news_api.platform.db import execute
+
+    walled = await add_article(title="Walled story", canonical_suffix="-wall")
+    other = await add_article(title="Failed story", canonical_suffix="-fail")
+    await execute(
+        """
+        UPDATE articles SET source_text_status = 'failed', source_text_error = :error
+        WHERE id = CAST(:id AS uuid)
+        """,
+        {"id": walled["id"], "error": LOGIN_WALL},
+    )
+    await execute(
+        """
+        UPDATE articles SET source_text_status = 'failed', source_text_error = 'http 500'
+        WHERE id = CAST(:id AS uuid)
+        """,
+        {"id": other["id"]},
+    )
+    walled_card = (await client.get(f"/v1/news/{walled['id']}?industry=legal&locale=en")).json()[
+        "data"
+    ]
+    other_card = (await client.get(f"/v1/news/{other['id']}?industry=legal&locale=en")).json()[
+        "data"
+    ]
+    assert walled_card["paywalled"] is True
+    assert other_card["paywalled"] is False
+    assert "source_text" not in walled_card

@@ -23,6 +23,9 @@ export async function StoryCard({ article, industry, locale, featured = false }:
     >
       <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--sn-muted)]">
         <span className="sn-chip">{article.publisher}</span>
+        {article.paywalled ? (
+          <span className="sn-chip">{t(locale, "article.paywalled")}</span>
+        ) : null}
         <time dateTime={article.published_at}>
           {formatDate(article.published_at, locale)}
         </time>

@@ -14,6 +14,7 @@ from urllib.parse import urljoin
 
 MAX_CHARS = 200_000
 MIN_CHARS = 200  # below this the page is a stub, a paywall or script-rendered
+LOGIN_WALL = "publisher login wall"
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
 SKIP_TAGS = {
@@ -23,7 +24,7 @@ SKIP_TAGS = {
 BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "pre", "figcaption"}
 NOISE = re.compile(
     r"(comment|share|social|cookie|consent|newsletter|subscribe|promo|advert|sponsor|"
-    r"sidebar|breadcrumb|related|recommend|menu|popup|modal|paywall|signup|banner)",
+    r"sidebar|breadcrumb|related|recommend|menu|popup|modal|paywall|signup|banner|login)",
     re.IGNORECASE,
 )
 
@@ -160,3 +161,40 @@ def find_amp_url(html: str, base_url: str) -> str | None:
     tag = _AMP_LINK.search(html)
     href = _HREF.search(tag.group(0)) if tag else None
     return urljoin(base_url, href.group(1)) if href else None
+
+
+_ARTICLE_REGION = re.compile(r"<article\b[^>]*>.*?</article>", re.IGNORECASE | re.DOTALL)
+_MAIN_REGION = re.compile(r"<main\b[^>]*>.*?</main>", re.IGNORECASE | re.DOTALL)
+_PASSWORD_INPUT = re.compile(
+    r"<input\b[^>]*\btype\s*=\s*[\"']password[\"']",
+    re.IGNORECASE,
+)
+_LOGIN_FORM = re.compile(r"<form\b[^>]*\b(?:login|sign-?in|user-login)\b", re.IGNORECASE)
+
+
+def is_login_wall(html: str) -> bool:
+    """A login form sits in the article (or main), so the body was not sent.
+
+    A login form in the site header does not count.
+    """
+    regions = _ARTICLE_REGION.findall(html)
+    if not regions:
+        main = _MAIN_REGION.search(html)
+        regions = [main.group(0)] if main else []
+    blob = "\n".join(regions)
+    if not blob:
+        return False
+    return bool(_PASSWORD_INPUT.search(blob) or _LOGIN_FORM.search(blob))
+
+
+def resolve_html(html: str) -> tuple[str, str | None]:
+    """Extracted text, or a login-wall error when the article region is a gate.
+
+    ``("", None)`` means the HTML had neither text nor a login form.
+    """
+    text = extract_text(html) or extract_embedded_text(html)
+    if text:
+        return text, None
+    if is_login_wall(html):
+        return "", LOGIN_WALL
+    return "", None

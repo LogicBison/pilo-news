@@ -81,6 +81,7 @@ def card(row: dict[str, Any], topics: list[dict[str, str]]) -> dict[str, Any]:
         "score": round(float(row.get("score") or 0.0), 4),
         "fetched_at": iso_z(row.get("fetched_at")),
         "pinned": bool(row.get("pinned", False)),
+        "paywalled": bool(row.get("paywalled", False)),
     }
 
 

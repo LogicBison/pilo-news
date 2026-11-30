@@ -24,11 +24,7 @@ from news_api.articles.infrastructure.fetcher import (
     validate_fetch_url,
 )
 from news_api.articles.infrastructure.politeness import USER_AGENT, is_challenge, robots_allowed
-from news_api.articles.infrastructure.text_extract import (
-    extract_embedded_text,
-    extract_text,
-    find_amp_url,
-)
+from news_api.articles.infrastructure.text_extract import find_amp_url, resolve_html
 from news_api.platform.settings import get_settings
 
 log = structlog.get_logger(__name__)
@@ -147,7 +143,7 @@ async def fetch_page_text(
         refusal, html, final_url = await _fetch_html(http, url, allow_http=allow_http)
         if refusal:
             return refusal
-        text = extract_text(html) or extract_embedded_text(html)
+        text, failure = resolve_html(html)
         if text:
             return PageResult("ok", text=text)
         amp_url = find_amp_url(html, final_url)
@@ -156,9 +152,12 @@ async def fetch_page_text(
                 http, amp_url, allow_http=allow_http, wait_up_to=AMP_MAX_WAIT_S
             )
             if refusal is None:
-                text = extract_text(amp_html) or extract_embedded_text(amp_html)
+                text, amp_failure = resolve_html(amp_html)
                 if text:
                     return PageResult("ok", text=text)
+                failure = failure or amp_failure
+        if failure:
+            return PageResult("failed", error=failure)
         return PageResult("failed", error="no article text found (paywall or script-rendered page)")
     except (httpx.HTTPError, ValueError) as exc:
         log.info("page_fetch.error", host=urlsplit(url).hostname, error=type(exc).__name__)

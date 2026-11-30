@@ -38,7 +38,8 @@ def _article_select(extra: str = "") -> str:
     return f"""
     SELECT a.id, a.title, a.excerpt, a.summary, a.canonical_url, a.publisher,
            a.published_at, a.language, a.corroboration, a.corroborating_sources,
-           a.verification, a.is_seed, a.score, a.fetched_at{extra}
+           a.verification, a.is_seed, a.score, a.fetched_at,
+           (a.source_text_error = 'publisher login wall') AS paywalled{extra}
     FROM articles a
     LEFT JOIN sources s ON s.id = a.source_id
     """

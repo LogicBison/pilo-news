@@ -60,6 +60,7 @@
     "notFoundBody": "Esta historia pudo haber salido del archivo de 30 días o haber sido retirada.",
     "summaryUnavailable": "No hay resumen disponible para esta historia.",
     "attribution": "El titular y el extracto se muestran con atribución. El texto completo permanece en el medio original.",
+    "paywalled": "De pago",
     "sources": "fuentes",
     "summaryLabel": "Resumen"
   },
