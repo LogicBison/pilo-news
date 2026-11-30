@@ -1,12 +1,16 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-11-26 (fail-closed AI switch committed, not on prd; the `news-prd` spend shows no trace in prd)
+**Updated:** 2026-11-29 (partner article API parked; co-author lines stripped on six other repos; fail-closed switch still not on prd)
 
 ---
 
 ## Recommended next
 
-**Deploy the fail-closed AI switch to prd** (O24: `git pull` + `./bin/start.sh --env prd up`). After it,
+**Partner article API: built 2026-11-30, uncommitted** — review, commit, deploy with the fail-closed AI switch. (Was: spec it with `@feature-spec intake`.) Track each downloaded article through parsed, summary, and ready. An authenticated third party can list by filters (channel and status included), read one article, and write back title, content, and summary. Intake was not run.
+
+**Done 2026-11-29:** Cursor `Co-authored-by` lines removed from the branch and tag tips of `PiloTracer/tools-teleprompt`, `system-billing`, `CODEIVA`, `pilo.ai.logicbison`, `tools-transcript`, and `pilo.ai.ui.logicbison`. This repo had none. Reset those local checkouts onto the new history. Do not merge. GitHub still serves some old SHAs by id.
+
+**Still open — deploy the fail-closed AI switch to prd** (`git pull` + `./bin/start.sh --env prd up`). After it,
 `AI_ENABLED=false` cannot be overridden from `/admin`, a missing line means off, and a source can only send `FEED_*`
 secrets. Then verify in the worker: `config().enabled is False` with any admin row. Do not fund a new key until O25
 (host-only key + DNS watch) is set up. The provider-call log (`5315ac9`) is already on prd.

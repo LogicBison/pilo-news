@@ -53,7 +53,8 @@ async def upsert_article(candidate: Candidate) -> tuple[str, bool]:
             CAST(:corroborating_sources AS jsonb), :verification, 'published', :is_seed
         )
         ON CONFLICT (canonical_url) DO UPDATE SET
-            title = EXCLUDED.title,
+            title = CASE WHEN articles.partner_updated_at IS NULL
+                         THEN EXCLUDED.title ELSE articles.title END,
             excerpt = EXCLUDED.excerpt,
             publisher = EXCLUDED.publisher,
             published_at = EXCLUDED.published_at,

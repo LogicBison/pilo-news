@@ -290,7 +290,8 @@ async def run_ingest(
                         # the same republication problem with extra steps.
                         kept += 1
                         continue
-                    if has_summary and not full_reset:
+                    partner_owned = bool(state and state.get("summary_source") == "partner")
+                    if has_summary and (not full_reset or partner_owned):
                         stats["summaries_reused"] += 1
                         kept += 1
                         continue

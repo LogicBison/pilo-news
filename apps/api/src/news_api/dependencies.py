@@ -7,7 +7,7 @@ from fastapi import Request
 from news_api.editorial.application.auth import current_operator, require_csrf
 from news_api.editorial.infrastructure.repo import find_api_key, touch_api_key
 from news_api.platform.cache import get_redis, rate_limit
-from news_api.platform.errors import Forbidden, InvalidKey, RateLimited
+from news_api.platform.errors import Forbidden, InvalidKey, RateLimited, Unauthorized
 from news_api.platform.metrics import RATE_LIMITED
 from news_api.platform.security import hash_api_key
 from news_api.platform.settings import get_settings
@@ -70,7 +70,7 @@ async def enforce_rate_limit(
         raise RateLimited("Too many requests. Try again later.", headers=headers)
 
 
-async def resolve_api_key(request: Request) -> dict[str, Any] | None:
+async def resolve_api_key(request: Request, scope: str = "read") -> dict[str, Any] | None:
     raw = request.headers.get("x-api-key")
     if not raw:
         return None
@@ -80,8 +80,8 @@ async def resolve_api_key(request: Request) -> dict[str, Any] | None:
     if not key or not key.get("enabled"):
         raise InvalidKey("API key is invalid.")
     scopes = list(key.get("scopes") or [])
-    if "read" not in scopes:
-        raise Forbidden("API key lacks the read scope.")
+    if scope not in scopes:
+        raise Forbidden(f"API key lacks the {scope} scope.")
     try:
         client = await get_redis()
         first_use = await client.set(f"api_key:touch:{key['id']}", "1", nx=True, ex=60)
@@ -133,3 +133,27 @@ async def admin_mutation(request: Request) -> dict[str, Any]:
     operator = await admin_auth(request)
     require_csrf(request)
     return operator
+
+
+def partner_access(scope: str):
+    """Dependency factory: a valid API key holding `scope` is mandatory.
+
+    Unlike `public_access`, a missing key is a 401, never an anonymous read, and
+    the limit is always the key's own (no keyless IP bucket).
+    """
+
+    async def dependency(request: Request) -> dict[str, Any]:
+        key = await resolve_api_key(request, scope)
+        if key is None:
+            raise Unauthorized("An API key is required (X-API-Key header).")
+        limit = min(int(key.get("rate_limit") or get_settings().rate_limit_keyed), 10_000)
+        await enforce_rate_limit(
+            request,
+            scope="partner",
+            identity=str(key["id"]),
+            limit=limit,
+            window_seconds=60,
+        )
+        return key
+
+    return dependency

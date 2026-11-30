@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
@@ -23,6 +23,9 @@ router = APIRouter(prefix="/v1/admin/api-keys", tags=["admin"])
 class ApiKeyCreate(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     rate_limit: int = Field(default=600, ge=1, le=10000)
+    scopes: list[Literal["read", "articles:read", "articles:write"]] = Field(
+        default=["read"], min_length=1, max_length=3
+    )
 
 
 def key_dto(row: dict[str, Any]) -> dict[str, Any]:
@@ -52,7 +55,7 @@ async def create_key(payload: ApiKeyCreate, request: Request) -> Any:
         label=payload.label,
         key_hash=key_hash,
         key_prefix=prefix,
-        scopes=["read"],
+        scopes=sorted(set(payload.scopes)),
         rate_limit=payload.rate_limit,
     )
     if not row:
@@ -62,7 +65,7 @@ async def create_key(payload: ApiKeyCreate, request: Request) -> Any:
         action="api_key.create",
         entity="api_key",
         entity_id=str(row["id"]),
-        payload={"label": payload.label, "prefix": prefix},
+        payload={"label": payload.label, "prefix": prefix, "scopes": sorted(set(payload.scopes))},
     )
     API_KEYS_ACTIVE.set(await count_active_keys())
     return {"data": {**key_dto(row), "key": plaintext}}

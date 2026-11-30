@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
+from news_api.articles.http.partner import router as partner_articles_router
 from news_api.channels.http.routes import router as industries_router
 from news_api.editorial.http.ai_settings import router as ai_settings_router
 from news_api.editorial.http.api_keys import router as api_keys_router
@@ -140,6 +141,7 @@ async def root() -> Any:
 
 
 app.include_router(industries_router)
+app.include_router(partner_articles_router)
 app.include_router(news_router)
 app.include_router(outbound_router)
 app.include_router(traffic_router)

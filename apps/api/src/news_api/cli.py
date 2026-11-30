@@ -81,7 +81,7 @@ async def _create_key(args: argparse.Namespace) -> int:
         label=args.label,
         key_hash=key_hash,
         key_prefix=prefix,
-        scopes=["read"],
+        scopes=sorted(set(args.scope or ["read"])),
         rate_limit=args.rate_limit,
     )
     if not row:
@@ -438,6 +438,12 @@ def build_parser() -> argparse.ArgumentParser:
     create_key = sub.add_parser("create-key", help="create an API key (plaintext shown once)")
     create_key.add_argument("--label", required=True)
     create_key.add_argument("--rate-limit", type=int, default=600)
+    create_key.add_argument(
+        "--scope",
+        action="append",
+        choices=["read", "articles:read", "articles:write"],
+        help="repeatable; default read",
+    )
     create_key.set_defaults(func=_create_key)
 
     keys = sub.add_parser("keys", help="list API keys")
