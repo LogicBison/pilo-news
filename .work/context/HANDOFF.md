@@ -2,8 +2,10 @@
 
 ## Session status
 
-**Closed:** 2026-12-01 - corrected source coverage, improved article text fetching, prepared external summarizer integration guide, and recorded source recommendations.
+**Closed:** 2026-12-01 - prioritized partner-summarized articles in the homepage bundle and added a regression test.
 **Updated:** 2026-12-01
+
+**Homepage summary priority (2026-12-01)** The homepage bundle previously sorted pinned stories first, then by freshness-weighted score. It ignored whether the article had a completed summary, so a high-score unsummarized article could outrank a summarized one. The bundle now ranks nonempty summaries first, then pins within each group, then freshness score. Partner `summary` write-back is the existing completion signal. A contract regression covers the worker-written summary, a pinned unsummarized story, and opposing score values. Focused regression: 1 passed. Full API verification: `pytest -q` 368 passed, Ruff check passed, `ruff format --check .` passed (191 files), and `mypy src` passed (135 files). Touch-scope passed. Blast-radius check warned `risk: medium`; MOD-06 output is recorded in NEXT.md. Not deployed.
 
 **Source and summary review (2026-12-01)**
 

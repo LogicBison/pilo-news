@@ -219,7 +219,8 @@ async def bundle_articles(
         {_article_select(", (p.id IS NOT NULL) AS pinned")}
         LEFT JOIN pins p ON p.article_id = a.id AND p.pin_expires_at > now()
         WHERE a.industry_id = CAST(:industry_id AS uuid) AND {VISIBLE_GUARD}
-        ORDER BY (p.id IS NOT NULL) DESC, p.position ASC NULLS LAST,
+        ORDER BY (NULLIF(BTRIM(a.summary), '') IS NOT NULL) DESC,
+                 (p.id IS NOT NULL) DESC, p.position ASC NULLS LAST,
                  {EFFECTIVE_SCORE} DESC, a.published_at DESC, a.id DESC
         LIMIT :limit
         """,

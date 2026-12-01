@@ -113,3 +113,31 @@ async def test_feed_cards_expose_ranking_inputs(client, admin_client) -> None:
     assert by_id[pinned["id"]]["pinned"] is True
     assert isinstance(by_id[ranked["id"]]["score"], float)
     assert by_id[ranked["id"]]["fetched_at"].endswith("Z")
+
+
+@pytest.mark.asyncio
+async def test_bundle_prioritizes_summaries_before_pins_and_score(client, admin_client) -> None:
+    unsummarized = await add_article(
+        title="High score unsummarized", canonical_suffix="-summary-priority-no", score=100
+    )
+    summarized = await add_article(
+        title="Low score summarized",
+        canonical_suffix="-summary-priority-yes",
+        score=0.1,
+    )
+    from news_api.articles.infrastructure.repo import set_summary
+
+    await set_summary(
+        summarized["id"],
+        "A complete summary of the source article.",
+        source="partner",
+        language="en",
+    )
+    await admin_client.post(
+        "/v1/admin/pins", json={"article_id": unsummarized["id"], "position": 1, "weight": 5}
+    )
+
+    items = (await client.get("/v1/news/bundle?industry=legal&locale=en")).json()["data"]["items"]
+    ids = [item["id"] for item in items]
+
+    assert ids.index(summarized["id"]) < ids.index(unsummarized["id"])

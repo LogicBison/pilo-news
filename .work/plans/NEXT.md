@@ -6,7 +6,7 @@
 
 ## Recommended next
 
-Commit and release the source coverage implementation. Then capture the logistics baseline and run the 14-day pilot. Candidate activation requires a live overlap check.
+Production refresh: pull the homepage ranking fix, run `./bin/start.sh --env prd up`, then verify summarized articles appear first on the Digital Technology homepage. Candidate source activation remains a separate logistics pilot step.
 
 The previous source-text release and the fail-closed AI switch are still recorded as pending production deployment in the handoff.
 
@@ -37,6 +37,21 @@ deployed, **O23** the money-path review has now been waived twice with no named 
 ~600 M tokens on the retired shared key, **O20** dev's `auth_401` halt, **O15** `SMTP_FROM`.
 
 ---
+
+## Homepage summary priority review
+
+### AI change risk summary
+
+- AI-assisted: yes.
+- Boundaries crossed: 1 (measured), publishing.
+- New cross-boundary dependencies: none.
+- Test isolation: ok — `tests/contract/test_bundle.py::test_bundle_prioritizes_summaries_before_pins_and_score`.
+- Human architectural review: optional; the change is limited to homepage SQL ordering in one context.
+- Blast radius: a bad ordering expression changes the homepage's visible article order. The query remains read-only and the previous sort keys remain as tie-breakers.
+
+### Recommendation
+
+`merge_ok` after the API checks pass.
 
 ## Source coverage pilot review
 

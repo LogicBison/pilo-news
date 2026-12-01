@@ -1,32 +1,17 @@
 {
   "ref": "SYSNEWS",
   "updated": "2026-12-01",
-  "goal": "Correct source health, capture pilot snapshots, and respect article access restrictions and publisher cooldowns.",
+  "goal": "Prioritize articles with a completed partner summary in the homepage bundle.",
   "allowed_paths": [
-    ".work/touch-scope",
     ".work/context/HANDOFF.md",
     ".work/plans/NEXT.md",
-    ".work/plans/proposals/20261201-source-coverage-and-summaries.md",
-    ".work/docs/guides/20261201-external-summarizer-integration.md",
-    ".work/features/partner-article-api/20261201-SPEC-amendment-03-source-text-safeguards.md",
-    "apps/api/src/news_api/articles/application/source_text.py",
-    "apps/api/src/news_api/articles/infrastructure/fetcher.py",
-    "apps/api/src/news_api/articles/infrastructure/text_extract.py",
-    "apps/api/src/news_api/articles/infrastructure/page_fetcher.py",
-    "apps/api/src/news_api/articles/infrastructure/politeness.py",
-    "apps/api/src/news_api/articles/infrastructure/repo.py",
+    ".work/touch-scope",
     "apps/api/src/news_api/publishing/infrastructure/repo.py",
-    "apps/api/src/news_api/sources/infrastructure/repo.py",
-    "apps/api/src/news_api/cli.py",
-    "apps/api/tests/unit/test_text_extract.py",
-    "apps/api/tests/unit/test_politeness.py",
-    "apps/api/tests/contract/test_news.py",
-    "apps/api/tests/contract/test_partner_source_text.py",
-    "apps/api/tests/integration/test_source_reporting.py"
+    "apps/api/tests/contract/test_bundle.py"
   ],
   "allowed_patterns": [],
   "notes": [
-    "The external summarizer uses the existing partner contract. No provider or publication deployment work.",
-    "Feed quality, live overlap checks, and pilot observation windows govern feed activation. Article snapshots keep attribution and link to the originating publisher."
+    "The homepage bundle ranks nonempty summaries ahead of unsummarized articles, while retaining pin ordering within each group and recency ranking after that.",
+    "A summary is considered complete when the existing partner summary field is nonempty; no API or worker contract changes."
   ]
 }
