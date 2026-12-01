@@ -1,12 +1,14 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-11-30 (source-text queue committed; not on prd)
+**Updated:** 2026-12-01 (source coverage and external summary pilot)
 
 ---
 
 ## Recommended next
 
-**Deploy** this commit with the fail-closed AI switch and the login-wall label (`git pull` + `./bin/start.sh --env prd up`). Source-text requests wait for host pacing, feed text is kept, and a class token must match a noise word, so `menu-ani-1` no longer looks like a paywall. Not on prd until that deploy.
+Commit and release the source coverage implementation. Then capture the logistics baseline and run the 14-day pilot. Candidate activation requires a live overlap check.
+
+The previous source-text release and the fail-closed AI switch are still recorded as pending production deployment in the handoff.
 
 **Done 2026-11-30:** source-text queue and the false-paywall fix. Owner said no ticket ref. Whole tree committed this close.
 
@@ -35,6 +37,31 @@ deployed, **O23** the money-path review has now been waived twice with no named 
 ~600 M tokens on the retired shared key, **O20** dev's `auth_401` halt, **O15** `SMTP_FROM`.
 
 ---
+
+## Source coverage pilot review
+
+### Concept / NFR registry
+
+- **MOD-01, coupling audit (measured from diff).** Articles, publishing, and sources are three affected contexts. The CLI calls the existing sources repository. Publishing reads the same source-text error field, and the host ledger adds one Redis field. There are no new deployables or remote calls between contexts. Coupling risk is low (estimated). Use the existing app and worker rollout and review the cross-context changes before merge.
+- **MOD-06, AI-assisted change review.** Output follows. No new provider, billable service, prompt, or infrastructure change is part of this pilot.
+
+### AI change risk summary
+
+- AI-assisted: yes.
+- Boundaries crossed: 3 (measured). Articles, publishing, and sources.
+- New cross-boundary deps: none. The CLI uses the existing sources repository boundary.
+- Test isolation: focused extractor, pacing, partner API, public card, and source reporting tests.
+- Human architectural review: required before merge because the change crosses multiple contexts.
+- Blast radius: a regression could mislabel a page as restricted, retry a publisher too early, or distort source selection. Partner write-back still uses the existing request contract.
+
+### Recommendation
+
+`merge_with_conditions` after the isolated API gates and cross-context review.
+
+### Conditions if merge_with_conditions
+
+- Review the fetch and publication rules together. Verify provider-off settings before release.
+- Check live overlap and measure the baseline before enabling a new feed.
 
 ## Completed iteration - M22: reliable AI limits, durable ledger and desk rotation (2026-11-13 → deployed 2026-11-14)
 

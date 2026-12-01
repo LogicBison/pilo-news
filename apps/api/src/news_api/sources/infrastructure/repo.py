@@ -288,26 +288,22 @@ async def source_health(industry_id: str | None = None) -> list[dict[str, Any]]:
         f"""
         SELECT s.id, s.name, s.language, s.licence_type, s.enabled, s.status,
                s.last_success_at, s.consecutive_failures, s.permission_state,
-               count(a.id) FILTER (WHERE a.created_at > now() - interval '7 days') AS items_7d,
-               count(a.id) FILTER (WHERE a.created_at > now() - interval '30 days') AS items_30d,
-               coalesce(
-                   sum(a.outbound_clicks) FILTER (
-                       WHERE a.created_at > now() - interval '30 days'
-                   ), 0
-               ) AS clicks_30d,
-               coalesce(sum(f.attempts), 0) AS attempts_30d,
-               coalesce(sum(f.ok), 0) AS ok_30d,
-               coalesce(sum(f.blocked), 0) AS blocked_30d,
-               coalesce(sum(f.denied), 0) AS denied_30d,
-               coalesce(
-                   sum(f.duration_ms) FILTER (WHERE f.ok > 0), 0
-               ) AS ok_duration_ms_30d
+               articles.items_7d, articles.items_30d, articles.clicks_30d,
+               fetches.attempts_30d, fetches.ok_30d, fetches.blocked_30d,
+               fetches.denied_30d, fetches.ok_duration_ms_30d
         FROM sources s
-        LEFT JOIN articles a ON a.source_id = s.id
-        LEFT JOIN source_fetch_stats f
-            ON f.source_id = s.id AND f.day > CURRENT_DATE - 30
+        CROSS JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE created_at > now() - interval '7 days') AS items_7d,
+                   count(*) AS items_30d, coalesce(sum(outbound_clicks), 0) AS clicks_30d
+            FROM articles WHERE source_id = s.id AND created_at > now() - interval '30 days'
+        ) articles
+        CROSS JOIN LATERAL (
+            SELECT sum(attempts) AS attempts_30d, sum(ok) AS ok_30d,
+                   sum(blocked) AS blocked_30d, sum(denied) AS denied_30d,
+                   sum(duration_ms) FILTER (WHERE ok > 0) AS ok_duration_ms_30d
+            FROM source_fetch_stats WHERE source_id = s.id AND day > CURRENT_DATE - 30
+        ) fetches
         {where}
-        GROUP BY s.id
         ORDER BY items_30d DESC, s.name
         """,
         {"industry_id": industry_id} if industry_id else {},
@@ -330,6 +326,24 @@ async def source_health(industry_id: str | None = None) -> list[dict[str, Any]]:
         )
         out.append(record)
     return out
+
+
+async def source_snapshot(industry_id: str, language: str) -> list[dict[str, Any]]:
+    """Per-article counters from one read for comparing daily pilot snapshots."""
+    return await fetch_all(
+        """
+        SELECT id, source_id, created_at, published_at, status, summary_source,
+               source_text_origin,
+               CASE WHEN source_text_status IS NULL THEN NULL
+                    WHEN source_text_expires_at <= now() THEN 'expired'
+                    ELSE source_text_status END AS source_text_status,
+               outbound_clicks
+        FROM articles
+        WHERE industry_id = :industry_id AND language = :language AND source_id IS NOT NULL
+        ORDER BY id
+        """,
+        {"industry_id": industry_id, "language": language},
+    )
 
 
 async def count_sources_by_language(industry_id: str) -> dict[str, int]:

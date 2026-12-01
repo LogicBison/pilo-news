@@ -21,6 +21,7 @@ from news_api.articles.infrastructure.fetcher import (
     _pin_to_address,
     _read_capped,
     get_ledger,
+    parse_retry_after,
     validate_fetch_url,
 )
 from news_api.articles.infrastructure.politeness import USER_AGENT, is_challenge, robots_allowed
@@ -40,6 +41,7 @@ class PageResult:
     text: str = ""
     error: str | None = None
     retry_after_s: float = 0.0
+    publisher_retry: bool = False
 
 
 def _decode(body: bytes, content_type: str | None) -> str:
@@ -124,9 +126,17 @@ async def _fetch_html(
                 refusal = PageResult("blocked", error=f"publisher refused access (http {status})")
                 return refusal, "", url
             if status in (429, 503):
-                await ledger.record(bucket, "rate_limited")
+                retry_after = parse_retry_after(
+                    response.headers.get("retry-after"), now=ledger.now()
+                )
+                await ledger.record(bucket, "rate_limited", retry_after=retry_after)
                 error = f"http {status}: publisher asked us to slow down"
-                return PageResult("deferred", error=error, retry_after_s=300.0), "", url
+                delay = retry_after if retry_after is not None else 300.0
+                return (
+                    PageResult("deferred", error=error, retry_after_s=delay, publisher_retry=True),
+                    "",
+                    url,
+                )
             if status >= 400:
                 await ledger.record(bucket, "http_4xx" if status < 500 else "http_5xx")
                 return PageResult("failed", error=f"http {status}"), "", url
@@ -187,7 +197,9 @@ async def _fetch_page(http: httpx.AsyncClient, url: str, *, allow_http: bool) ->
     refusal, html, final_url = await _fetch_html(http, url, allow_http=allow_http)
     if refusal:
         return refusal
-    text, failure = resolve_html(html)
+    text, access_wall = resolve_html(html)
+    if access_wall:
+        return PageResult("failed", error=access_wall)
     if text:
         return PageResult("ok", text=text)
     amp_url = find_amp_url(html, final_url)
@@ -195,11 +207,11 @@ async def _fetch_page(http: httpx.AsyncClient, url: str, *, allow_http: bool) ->
         refusal, amp_html, _ = await _fetch_html(
             http, amp_url, allow_http=allow_http, wait_up_to=AMP_MAX_WAIT_S
         )
-        if refusal is None:
-            text, amp_failure = resolve_html(amp_html)
-            if text:
-                return PageResult("ok", text=text)
-            failure = failure or amp_failure
-    if failure:
-        return PageResult("failed", error=failure)
-    return PageResult("failed", error="no article text found (paywall or script-rendered page)")
+        if refusal:
+            return refusal
+        text, access_wall = resolve_html(amp_html)
+        if access_wall:
+            return PageResult("failed", error=access_wall)
+        if text:
+            return PageResult("ok", text=text)
+    return PageResult("failed", error="no article text found")

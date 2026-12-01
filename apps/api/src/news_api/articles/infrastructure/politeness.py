@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import random
 import time
 from collections.abc import Awaitable, Callable, Iterable
@@ -86,6 +87,7 @@ STATE_FIELDS = (
     "fail_streak",
     "cooldown_until",
     "cooldown_reason",
+    "publisher_retry_until",
     "breaker_until",
     "probe_pending",
     "min_floor_s",
@@ -117,6 +119,14 @@ def _f(state: dict[str, str], key: str) -> float:
         return 0.0
 
 
+def _cooldown(state: dict[str, str]) -> tuple[float, str]:
+    local = _f(state, "cooldown_until")
+    publisher = _f(state, "publisher_retry_until")
+    if publisher > local:
+        return publisher, "rate_limited"
+    return local, state.get("cooldown_reason") or ""
+
+
 @dataclass(frozen=True)
 class Decision:
     """What the ledger says about one attempted request to one host."""
@@ -146,11 +156,11 @@ def pace(
     in every mode — that one the server asked for by name.
     """
     rng = rng if rng is not None else _RNG
-    cooldown_until = _f(state, "cooldown_until")
+    cooldown_until, cooldown_reason = _cooldown(state)
     if cooldown_until > now:
         return Decision(
             False,
-            state.get("cooldown_reason") or "rate_limited",
+            cooldown_reason or "rate_limited",
             wait_s=cooldown_until - now,
             note="cooldown",
         )
@@ -243,8 +253,12 @@ def record(
         # our own estimate, so a server-given floor is never undercut.
         escalate = settings.fetch_retry_base_s * (2 ** max(streak - 1, 0))
         escalate *= 1 + rng.uniform(-0.1, 0.1)
-        cooldown = max(retry_after or 0.0, escalate)
-        cooldown = min(cooldown, float(settings.fetch_cooldown_cap_s))
+        cooldown = max(retry_after or 0.0, min(escalate, float(settings.fetch_cooldown_cap_s)))
+        if retry_after is not None:
+            # A response already in flight can clear local backoff, but it
+            # cannot shorten a publisher's explicit wait.
+            until = max(now + retry_after, _f(state, "publisher_retry_until"))
+            state["publisher_retry_until"] = str(until)
         state["cooldown_until"] = f"{now + cooldown}"
         state["cooldown_reason"] = "rate_limited"
         _open_breaker_if_tripped(state, now, streak)
@@ -376,10 +390,9 @@ class HostLedger:
             state = {str(k): str(v) for k, v in (await redis.hgetall(key)).items()} or empty_state()
             record(state, outcome=outcome, now=self._now(), retry_after=retry_after)
             await redis.hset(key, mapping=state)
-            await redis.expire(key, 26 * 3600)
-            # R9 asks for 0 on success: a gauge left at the last cooldown
-            # value would keep reporting a pause that has ended.
-            cooldown = max(0.0, float(state.get("cooldown_until") or 0) - self._now())
+            # Keep the ledger alive for the entire publisher cooldown.
+            cooldown = max(0.0, _cooldown(state)[0] - self._now())
+            await redis.expire(key, max(26 * 3600, math.ceil(cooldown)))
             from news_api.platform.metrics import INGEST_HOST_COOLDOWN
 
             INGEST_HOST_COOLDOWN.labels(host=host).set(cooldown)
@@ -396,11 +409,11 @@ class HostLedger:
             for host in dict.fromkeys(hosts):
                 raw = await redis.hgetall(f"fetch:host:{host}")
                 state = {str(k): str(v) for k, v in raw.items()}
-                until = float(state.get("cooldown_until") or 0)
+                until, reason = _cooldown(state)
                 if until > self._now() or int(state.get("fail_streak") or 0):
                     out[host] = {
                         "cooldown_until": until if until > self._now() else 0.0,
-                        "cooldown_reason": state.get("cooldown_reason") or "",
+                        "cooldown_reason": reason,
                         "fail_streak": int(state.get("fail_streak") or 0),
                     }
         except Exception as exc:  # pragma: no cover - dependency failure path

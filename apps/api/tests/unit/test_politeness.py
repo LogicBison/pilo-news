@@ -84,6 +84,14 @@ def test_retry_after_is_honoured_as_a_cooldown_floor() -> None:
     assert outside.allowed is True
 
 
+def test_publisher_retry_after_survives_an_inflight_success() -> None:
+    state = empty_state()
+    record(state, outcome="rate_limited", now=NOW, retry_after=30 * 3600)
+    record(state, outcome="ok", now=NOW + 5)
+    assert _pace(state, NOW + 24 * 3600).wait_s == 6 * 3600
+    assert _pace(state, NOW + 30 * 3600).allowed
+
+
 def test_503_escalates_exponentially_without_a_header() -> None:
     state = empty_state()
     record(state, outcome="rate_limited", now=NOW, retry_after=None, rng=random.Random(3))

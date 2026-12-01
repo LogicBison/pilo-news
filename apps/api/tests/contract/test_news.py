@@ -225,8 +225,8 @@ async def test_paging_walks_every_article_once_with_decayed_ranking(client) -> N
 
 
 @pytest.mark.asyncio
-async def test_a_login_wall_is_paywalled_on_the_public_card(client) -> None:
-    from news_api.articles.infrastructure.text_extract import LOGIN_WALL
+@pytest.mark.parametrize("reason", ["publisher login wall", "publisher paywall"])
+async def test_an_access_wall_is_paywalled_on_the_public_card(client, reason: str) -> None:
     from news_api.platform.db import execute
 
     walled = await add_article(title="Walled story", canonical_suffix="-wall")
@@ -236,7 +236,7 @@ async def test_a_login_wall_is_paywalled_on_the_public_card(client) -> None:
         UPDATE articles SET source_text_status = 'failed', source_text_error = :error
         WHERE id = CAST(:id AS uuid)
         """,
-        {"id": walled["id"], "error": LOGIN_WALL},
+        {"id": walled["id"], "error": reason},
     )
     await execute(
         """

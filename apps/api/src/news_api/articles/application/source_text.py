@@ -4,8 +4,7 @@ A request is a row in state 'pending'. This module takes due rows, downloads eac
 page through the polite fetcher and records one of:
 
 * a final result (text, a refusal, a licence skip, or a give-up with its reason);
-* "try again later" — the host is being paced or asked us to slow down. That costs
-  no attempt, because no publisher was bothered;
+* "try again later" — a publisher response spends an attempt, local pacing does not;
 * a failed attempt, retried with backoff up to ``MAX_ATTEMPTS``.
 
 Nothing here uses AI. At most one page per host is downloaded in a pass.
@@ -13,7 +12,7 @@ Nothing here uses AI. At most one page per host is downloaded in a pass.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -21,12 +20,13 @@ import structlog
 
 from news_api.articles.infrastructure import partner_repo as repo
 from news_api.articles.infrastructure.page_fetcher import PageResult, fetch_page_text
+from news_api.articles.infrastructure.text_extract import LOGIN_WALL, PAYWALL
+from news_api.platform.clock import utcnow
 from news_api.platform.settings import get_settings
 
 log = structlog.get_logger(__name__)
 
 MIN_DEFER_S = 30.0
-MAX_DEFER_S = 6 * 3600.0
 BACKOFF_BASE_S = 300.0
 BACKOFF_CAP_S = 3600.0
 
@@ -48,9 +48,12 @@ async def _final(article_id: str, result: PageResult) -> None:
 async def _handle(row: dict[str, Any]) -> str:
     article_id = str(row["id"])
     requested = row["requested_at"]
-    if isinstance(requested, datetime) and datetime.now(UTC) - requested > timedelta(
-        hours=repo.QUEUE_MAX_AGE_HOURS
-    ):
+    now = utcnow()
+    max_age = timedelta(hours=repo.QUEUE_MAX_AGE_HOURS)
+    remaining_s = (
+        (requested + max_age - now) if isinstance(requested, datetime) else max_age
+    ).total_seconds()
+    if remaining_s <= 0:
         await _final(article_id, PageResult("failed", error="gave up: the host stayed unavailable"))
         return "failed"
     if row["licence_type"] == "proprietary":
@@ -59,16 +62,16 @@ async def _handle(row: dict[str, Any]) -> str:
         )
         return "skipped"
     result = await fetch_page_text(row["canonical_url"], allow_http=bool(row["allow_http"]))
-    if result.status in ("ok", "blocked"):
+    if result.status in ("ok", "blocked") or result.error in (LOGIN_WALL, PAYWALL):
         await _final(article_id, result)
         return result.status
     if result.status == "deferred":
-        delay = min(max(result.retry_after_s, MIN_DEFER_S), MAX_DEFER_S)
+        delay = max(result.retry_after_s, MIN_DEFER_S)
         # A 429/503 is the publisher answering us, so it spends a try; being paced
         # by our own ledger is not an attempt at all.
-        asked_to_slow = (result.error or "").startswith("http ")
+        asked_to_slow = result.publisher_retry
         attempts = int(row["attempts"]) + (1 if asked_to_slow else 0)
-        if asked_to_slow and attempts >= repo.MAX_ATTEMPTS:
+        if delay >= remaining_s or (asked_to_slow and attempts >= repo.MAX_ATTEMPTS):
             await _final(article_id, PageResult("failed", error=result.error))
             return "failed"
         await repo.reschedule_source_text(

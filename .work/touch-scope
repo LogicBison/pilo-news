@@ -1,27 +1,32 @@
 {
   "ref": "SYSNEWS",
-  "updated": "2026-11-30",
-  "goal": "Name a publisher login wall on source-text fetch and show a paywalled note by the HeraldFox title.",
+  "updated": "2026-12-01",
+  "goal": "Correct source health, capture pilot snapshots, and respect article access restrictions and publisher cooldowns.",
   "allowed_paths": [
     ".work/touch-scope",
     ".work/context/HANDOFF.md",
-    ".work/features/partner-article-api/20261130-SPEC.md",
-    ".work/reports/20261130-login-wall.md",
+    ".work/plans/NEXT.md",
+    ".work/plans/proposals/20261201-source-coverage-and-summaries.md",
+    ".work/docs/guides/20261201-external-summarizer-integration.md",
+    ".work/features/partner-article-api/20261201-SPEC-amendment-03-source-text-safeguards.md",
+    "apps/api/src/news_api/articles/application/source_text.py",
+    "apps/api/src/news_api/articles/infrastructure/fetcher.py",
     "apps/api/src/news_api/articles/infrastructure/text_extract.py",
     "apps/api/src/news_api/articles/infrastructure/page_fetcher.py",
+    "apps/api/src/news_api/articles/infrastructure/politeness.py",
+    "apps/api/src/news_api/articles/infrastructure/repo.py",
     "apps/api/src/news_api/publishing/infrastructure/repo.py",
-    "apps/api/src/news_api/publishing/application/read_models.py",
+    "apps/api/src/news_api/sources/infrastructure/repo.py",
+    "apps/api/src/news_api/cli.py",
     "apps/api/tests/unit/test_text_extract.py",
+    "apps/api/tests/unit/test_politeness.py",
     "apps/api/tests/contract/test_news.py",
-    "apps/web/src/lib/api.ts",
-    "apps/web/src/components/StoryCard.tsx",
-    "apps/web/src/app/[locale]/[industry]/article/[id]/page.tsx",
-    "apps/web/src/messages/en.json",
-    "apps/web/src/messages/es.json"
+    "apps/api/tests/contract/test_partner_source_text.py",
+    "apps/api/tests/integration/test_source_reporting.py"
   ],
   "allowed_patterns": [],
   "notes": [
-    "Login wall stays status failed (SPEC R17) with error publisher login wall.",
-    "Public cards expose paywalled only. Source text stays off public routes (R18)."
+    "The external summarizer uses the existing partner contract. No provider or publication deployment work.",
+    "Feed quality, live overlap checks, and pilot observation windows govern feed activation. Article snapshots keep attribution and link to the originating publisher."
   ]
 }

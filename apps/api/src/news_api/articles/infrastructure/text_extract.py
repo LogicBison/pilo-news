@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
 MAX_CHARS = 200_000
 MIN_CHARS = 200  # below this the page is a stub, a paywall or script-rendered
 LOGIN_WALL = "publisher login wall"
+PAYWALL = "publisher paywall"
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
 SKIP_TAGS = {
@@ -33,7 +35,8 @@ _NOISE_WORDS = frozenset(
 def _noise(tag: str, marker: str) -> bool:
     if tag in {"html", "body"} or not marker:
         return False
-    tokens = re.split(r"[^a-z0-9]+", marker.lower())
+    marker = re.sub(r"(?<!\S)(?:no-paywall|paywall-free)(?!\S)", "", marker.lower())
+    tokens = re.split(r"[^a-z0-9]+", marker)
     return any(token in _NOISE_WORDS for token in tokens)
 
 
@@ -152,17 +155,22 @@ def _bodies(node: object) -> list[str]:
     return found
 
 
-def extract_embedded_text(html: str) -> str:
-    """Article text shipped as data inside the page, for script-rendered sites.
-
-    Reads `articleBody` from JSON-LD and embedded JSON state. Nothing is executed.
-    """
-    best = ""
+def _json_documents(html: str) -> Iterator[object]:
     for match in _JSON_SCRIPT.finditer(html):
         try:
-            document = json.loads(match.group(1))
-        except ValueError:
+            yield json.loads(match.group(1))
+        except (ValueError, RecursionError):
             continue
+
+
+def extract_embedded_text(html: str) -> str:
+    """Article text shipped as data inside the page, for script-rendered sites."""
+    return _embedded_text(_json_documents(html))
+
+
+def _embedded_text(documents: Iterator[object]) -> str:
+    best = ""
+    for document in documents:
         for body in _bodies(document):
             text = extract_text(f"<article>{body}</article>") if "<" in body else ""
             if not text:
@@ -182,36 +190,62 @@ def find_amp_url(html: str, base_url: str) -> str | None:
 
 _ARTICLE_REGION = re.compile(r"<article\b[^>]*>.*?</article>", re.IGNORECASE | re.DOTALL)
 _MAIN_REGION = re.compile(r"<main\b[^>]*>.*?</main>", re.IGNORECASE | re.DOTALL)
+_PAGE_CHROME = re.compile(
+    r"<!--.*?-->|<(header|footer|aside|nav|script|style|template|noscript)\b[^>]*>.*?</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
 _PASSWORD_INPUT = re.compile(
-    r"<input\b[^>]*\btype\s*=\s*[\"']password[\"']",
+    r"<input\b[^>]*\s+type\s*=\s*(?:[\"']password[\"']|password(?=[\s/>]))",
     re.IGNORECASE,
 )
 _LOGIN_FORM = re.compile(r"<form\b[^>]*\b(?:login|sign-?in|user-login)\b", re.IGNORECASE)
+_PAYWALL_MARKER = re.compile(
+    r"<[a-z][^<>]*\s+data-paywall\s*=\s*(?:[\"'](?:true|locked)[\"']|(?:true|locked)(?=[\s/>]))",
+    re.IGNORECASE,
+)
+_OPEN_TAG = re.compile(r"<[a-z][^<>]*>", re.IGNORECASE)
+_CLASS_OR_ID = re.compile(r"\s+(?:class|id)\s*=\s*([\"'])(.*?)\1", re.IGNORECASE | re.DOTALL)
+_WALL_CLASSES = {"paywall", "metered-paywall", "subscription-wall", "registration-wall"}
 
 
-def is_login_wall(html: str) -> bool:
-    """A login form sits in the article (or main), so the body was not sent.
-
-    A login form in the site header does not count.
-    """
-    regions = _ARTICLE_REGION.findall(html)
+def _article_region(html: str) -> str:
+    markup = _PAGE_CHROME.sub("", html)
+    regions = _ARTICLE_REGION.findall(markup)
     if not regions:
-        main = _MAIN_REGION.search(html)
+        main = _MAIN_REGION.search(markup)
         regions = [main.group(0)] if main else []
-    blob = "\n".join(regions)
-    if not blob:
+    return "\n".join(regions)
+
+
+def _restricted_article(node: object) -> bool:
+    if isinstance(node, list):
+        return any(_restricted_article(item) for item in node)
+    if not isinstance(node, dict):
         return False
-    return bool(_PASSWORD_INPUT.search(blob) or _LOGIN_FORM.search(blob))
+    kinds = node.get("@type")
+    kinds = kinds if isinstance(kinds, list) else [kinds]
+    is_article = any(isinstance(kind, str) and kind.lower().endswith("article") for kind in kinds)
+    if is_article:
+        parts = node.get("hasPart")
+        parts = parts if isinstance(parts, list) else [parts]
+        for item in [node, *parts]:
+            if isinstance(item, dict) and str(item.get("isAccessibleForFree")).lower() == "false":
+                return True
+    return any(_restricted_article(item) for item in node.values())
 
 
 def resolve_html(html: str) -> tuple[str, str | None]:
-    """Extracted text, or a login-wall error when the article region is a gate.
-
-    ``("", None)`` means the HTML had neither text nor a login form.
-    """
-    text = extract_text(html) or extract_embedded_text(html)
-    if text:
-        return text, None
-    if is_login_wall(html):
+    """Check the article's access restrictions before any extraction fallback."""
+    region = _article_region(html)
+    if _PASSWORD_INPUT.search(region) or _LOGIN_FORM.search(region):
         return "", LOGIN_WALL
-    return "", None
+    if _PAYWALL_MARKER.search(region) or any(
+        _WALL_CLASSES.intersection(classes.lower().split())
+        for tag in _OPEN_TAG.findall(region)
+        for _, classes in _CLASS_OR_ID.findall(tag)
+    ):
+        return "", PAYWALL
+    documents = list(_json_documents(html))
+    if any(_restricted_article(doc) for doc in documents):
+        return "", PAYWALL
+    return extract_text(html) or _embedded_text(iter(documents)), None

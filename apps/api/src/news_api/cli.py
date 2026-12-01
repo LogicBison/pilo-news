@@ -17,6 +17,7 @@ from news_api.articles.infrastructure.repo import (
 from news_api.channels.infrastructure.repo import list_channels
 from news_api.editorial.infrastructure.repo import create_api_key, list_api_keys
 from news_api.platform.cache import close_redis, lock_holder
+from news_api.platform.clock import now_iso
 from news_api.platform.db import dispose
 from news_api.platform.errors import DomainError
 from news_api.platform.logging import configure_logging, get_logger
@@ -195,7 +196,7 @@ async def _sources(args: argparse.Namespace) -> int:
         print(json.dumps({"industries": rows}, indent=2))
         return 0
 
-    if command == "health":
+    if command in {"health", "snapshot"}:
         industry_id = None
         if args.industry:
             from news_api.channels.infrastructure import repo as channels_repo
@@ -205,6 +206,22 @@ async def _sources(args: argparse.Namespace) -> int:
                 print(f"unknown industry: {args.industry}", file=sys.stderr)
                 return 2
             industry_id = desk.id
+
+        if command == "snapshot":
+            assert industry_id is not None
+            articles = await sources_repo.source_snapshot(industry_id, args.language)
+            print(
+                json.dumps(
+                    {
+                        "captured_at": now_iso(),
+                        "industry": args.industry,
+                        "language": args.language,
+                        "articles": articles,
+                    },
+                    default=str,
+                )
+            )
+            return 0
         from news_api.sources.application.value import retirement_reason, value_score
 
         health_rows = await sources_repo.source_health(industry_id)
@@ -486,6 +503,12 @@ def build_parser() -> argparse.ArgumentParser:
     health = sources_sub.add_parser("health", help="per-source output and return traffic")
     health.add_argument("--industry", default=None)
     health.set_defaults(func=_sources)
+    snapshot = sources_sub.add_parser(
+        "snapshot", help="article counters for a daily pilot snapshot"
+    )
+    snapshot.add_argument("--industry", required=True)
+    snapshot.add_argument("--language", choices=("en", "es"), default="es")
+    snapshot.set_defaults(func=_sources)
     candidates = sources_sub.add_parser("candidates", help="the discovery queue")
     candidates_sub = candidates.add_subparsers(dest="candidates_command", required=True)
     cand_list = candidates_sub.add_parser("list", help="candidates by status")

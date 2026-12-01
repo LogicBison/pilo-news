@@ -5,7 +5,7 @@ import base64
 import ipaddress
 import os
 import socket
-from datetime import UTC
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -67,8 +67,9 @@ def parse_retry_after(value: str | None, *, now: float) -> float | None:
     if not value:
         return None
     raw = value.strip()
-    if raw.isdigit():
-        return float(raw)
+    if raw.isascii() and raw.isdecimal():
+        latest = datetime.max.replace(tzinfo=UTC).timestamp()
+        return min(float(raw), max(0.0, latest - now - 1))
     try:
         when = parsedate_to_datetime(raw)
     except (TypeError, ValueError):

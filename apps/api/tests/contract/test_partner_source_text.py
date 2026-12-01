@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from email.utils import format_datetime
+
 import httpx
 import pytest
 
@@ -244,14 +247,29 @@ async def test_expired_text_is_hidden_then_purged(client, writer, fetched) -> No
 
 
 @pytest.mark.asyncio
-async def test_source_text_never_reaches_public_routes(client, writer, fetched) -> None:
-    article = await add_article()
-    await client.post(f"{BASE}/{article['id']}/source-text", headers=headers(writer))
+async def test_partner_summary_and_link_are_public_with_source_text_private(
+    client, writer, fetched
+) -> None:
+    article = await add_article(industry="logistics", language="es")
+    path = f"{BASE}/{article['id']}"
+    evidence = await client.post(f"{path}/source-text", headers=headers(writer))
+    assert evidence.status_code == 200
+    revision = evidence.json()["data"]["revision"]
+    summary = "La autoridad publicó el calendario. Las inspecciones comienzan en enero."
+    saved = await client.patch(
+        path,
+        headers=headers(writer),
+        json={"summary": summary, "summary_language": "es", "expected_revision": revision},
+    )
+    assert saved.status_code == 200 and saved.json()["data"]["summary_source"] == "partner"
     public = await client.get(
-        f"/v1/news/{article['id']}", params={"industry": "legal", "locale": "en"}
+        f"/v1/news/{article['id']}", params={"industry": "logistics", "locale": "es"}
     )
     assert public.status_code == 200
+    assert public.json()["data"]["summary"] == summary
     assert "Fetched article body" not in public.text
+    click = await client.get(f"/v1/outbound/{article['id']}", follow_redirects=False)
+    assert click.status_code == 302 and click.headers["location"] == article["canonical_url"]
 
 
 @pytest.mark.asyncio
@@ -395,7 +413,8 @@ async def test_amp_twin_still_obeys_robots(client, open_network) -> None:
     result = await page_fetcher.fetch_page_text(
         "https://amprobots-pub.example.net/story", client=http
     )
-    assert result.status == "failed"
+    assert result.status == "blocked"
+    assert result.error == "robots.txt disallows this page"
     assert "/amp/story" not in seen
 
 
@@ -459,3 +478,82 @@ async def test_feed_text_is_kept_once_and_not_refetched(client, writer, fetched)
     assert data["source_text"] == body
     assert data["source_text_origin"] == "feed"
     assert fetched == []  # the publisher was never contacted
+
+
+@pytest.mark.asyncio
+async def test_confirmed_login_wall_is_terminal_and_amp_is_skipped(
+    client, writer, open_network, monkeypatch
+) -> None:
+    from news_api.articles.infrastructure.repo import store_feed_text
+
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        login = '<form action="/login"><input type="password"></form>'
+        wall = PAGE.replace("</article>", f"{login}</article>")
+        alt = '<link rel="amphtml" href="/amp/story">'
+        return httpx.Response(200, text=f"{alt}{wall}", headers={"content-type": "text/html"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+
+        async def fetch(url: str, **kwargs) -> PageResult:
+            return await page_fetcher.fetch_page_text(url, client=http, **kwargs)
+
+        monkeypatch.setattr(queue, "fetch_page_text", fetch)
+        article = await add_article(title="Login wall queue test")
+        reply = await client.post(f"{BASE}/{article['id']}/source-text", headers=headers(writer))
+    assert reply.status_code == 200
+    data = reply.json()["data"]
+    assert (data["source_text_status"], data["source_text_error"]) == (
+        "failed",
+        "publisher login wall",
+    )
+    assert data["source_text"] is None and "/amp/story" not in seen
+    assert await queue.process_due() == {}
+    assert not await store_feed_text(article["id"], "A newer preview.", ttl_days=7)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, wait_hours", [(429, 7), (503, 30)])
+async def test_publisher_retry_after_controls_page_queue_and_host_wait(
+    client, writer, open_network, monkeypatch, status: int, wait_hours: int
+) -> None:
+    from news_api.articles.infrastructure.politeness import HostLedger
+    from news_api.platform.cache import get_redis
+
+    wait = wait_hours * 3600
+    now = 1_800_000_000
+    ledger = HostLedger(now=lambda: now, mode="enforce")
+    monkeypatch.setattr(page_fetcher, "get_ledger", lambda: ledger)
+    header = (
+        str(wait)
+        if status == 429
+        else format_datetime(datetime.fromtimestamp(now + wait, UTC), usegmt=True)
+    )
+    article = await add_article(title=f"Publisher retry test {status}")
+    host = f"publisher-retry-{status}.example.net"
+    await fetch_one(
+        "UPDATE articles SET canonical_url = :url WHERE id = CAST(:id AS uuid) RETURNING id",
+        {"url": f"https://{host}/story", "id": article["id"]},
+    )
+    routes = {"/story": httpx.Response(status, headers={"Retry-After": header})}
+    async with mock_client(routes) as http:
+
+        async def fetch(url: str, **kwargs) -> PageResult:
+            return await page_fetcher.fetch_page_text(url, client=http, **kwargs)
+
+        monkeypatch.setattr(queue, "fetch_page_text", fetch)
+        reply = await client.post(f"{BASE}/{article['id']}/source-text", headers=headers(writer))
+    data = reply.json()["data"]
+    assert (await ledger.decide(f"page:{host}")).wait_s == wait
+    redis = await get_redis()
+    assert await redis.ttl(f"fetch:host:page:{host}") >= wait - 1
+    if wait_hours < 24:
+        assert reply.status_code == 202 and data["source_text_attempts"] == 1
+        assert int(reply.headers["retry-after"]) >= wait - 2
+    else:
+        assert reply.status_code == 200 and data["source_text_status"] == "failed"
+        assert data["source_text_error"].startswith("http 503")

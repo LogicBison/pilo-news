@@ -108,7 +108,7 @@ def test_a_login_form_inside_the_article_is_a_login_wall() -> None:
     <html><body>
     <header><form class="login"><input type="password" name="nav"></form></header>
     <article>
-      <div class="login-news"><p>{teaser}</p>
+      <div class="article-deck"><p>{teaser}</p>
       <form class="user-login-form"><input type="password" name="pass"></form></div>
     </article>
     </body></html>"""
@@ -120,8 +120,8 @@ def test_a_header_login_does_not_hide_the_article() -> None:
 
     html = f"""
     <html><body>
-    <header><form class="login"><input type="password"></form></header>
-    <article><p>{BODY}</p></article>
+    <article><header><form class="login"><input type="password"></form></header>
+      <p>{BODY}</p></article>
     </body></html>"""
     text, failure = resolve_html(html)
     assert failure is None
@@ -137,3 +137,25 @@ def test_an_empty_shell_is_not_called_a_login_wall() -> None:
         "",
         None,
     )
+
+
+def test_explicit_paywall_blocks_visible_preview_and_embedded_body() -> None:
+    from news_api.articles.infrastructure.text_extract import PAYWALL, resolve_html
+
+    embedded = f'<script type="application/ld+json">{{"articleBody":"{BODY}"}}</script>'
+    assert resolve_html(f'<article data-paywall="true"><p>{BODY}</p></article>{embedded}') == (
+        "",
+        PAYWALL,
+    )
+    restricted = embedded.replace(
+        '"articleBody"',
+        '"@type":"NewsArticle","hasPart":{"isAccessibleForFree":false},"articleBody"',
+    )
+    assert resolve_html(f"<article><p>{BODY}</p></article>{restricted}") == ("", PAYWALL)
+    assert resolve_html(f'<article><p>{BODY}</p><div class="paywall"></div></article>') == (
+        "",
+        PAYWALL,
+    )
+    assert resolve_html(
+        f'<article class="no-paywall" data-paywall="false"><p>{BODY}</p></article>'
+    ) == (BODY, None)

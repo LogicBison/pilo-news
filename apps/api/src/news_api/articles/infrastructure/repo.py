@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import text
 
 from news_api.articles.domain.models import Candidate, Topic, topic_from_row
+from news_api.articles.infrastructure.text_extract import LOGIN_WALL, PAYWALL
 from news_api.platform.clock import utcnow
 from news_api.platform.db import fetch_all, fetch_one, session_scope
 
@@ -451,8 +452,8 @@ async def overlap_share(
 async def store_feed_text(article_id: str, body: str, *, ttl_days: int) -> bool:
     """Keep the full text a feed entry carried, for the processing worker only.
 
-    A page download still fresh is left alone, and identical text does not renew the
-    window, so the retention clock runs from when the text first arrived.
+    A fresh page result with text or a confirmed access wall takes precedence.
+    Identical feed text does not renew the retention window.
     """
     row = await fetch_one(
         """
@@ -463,10 +464,19 @@ async def store_feed_text(article_id: str, body: str, *, ttl_days: int) -> bool:
             source_text_requested_at = NULL, source_text_next_at = NULL, source_text_attempts = 0
         WHERE id = CAST(:id AS uuid)
           AND source_text IS DISTINCT FROM :body
-          AND NOT (COALESCE(source_text_origin = 'page', FALSE)
-                   AND source_text_status = 'ok' AND source_text_expires_at > now())
+          AND NOT (
+              COALESCE(source_text_expires_at > now(), FALSE)
+              AND (COALESCE(source_text_origin = 'page' AND source_text_status = 'ok', FALSE)
+                   OR COALESCE(source_text_error IN (:login_wall, :paywall), FALSE))
+          )
         RETURNING id
         """,
-        {"id": article_id, "body": body, "days": ttl_days},
+        {
+            "id": article_id,
+            "body": body,
+            "days": ttl_days,
+            "login_wall": LOGIN_WALL,
+            "paywall": PAYWALL,
+        },
     )
     return row is not None
