@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from news_api.articles.http import partner as partner_http
+from news_api.articles.application import source_text as queue
 from news_api.articles.infrastructure import page_fetcher
 from news_api.articles.infrastructure.page_fetcher import PageResult
 from news_api.platform.db import fetch_one
@@ -30,7 +30,7 @@ def fetched(monkeypatch):
         calls.append(url)
         return PageResult("ok", text="Fetched article body for processing.")
 
-    monkeypatch.setattr(partner_http, "fetch_page_text", fake)
+    monkeypatch.setattr(queue, "fetch_page_text", fake)
     return calls
 
 
@@ -75,7 +75,9 @@ async def test_a_fresh_result_is_cached_until_refresh(client, writer, fetched) -
 
 
 @pytest.mark.asyncio
-async def test_transient_failures_are_retried_not_cached(client, writer, monkeypatch) -> None:
+async def test_transient_failures_are_retried_with_backoff_then_given_up(
+    client, writer, monkeypatch
+) -> None:
     calls = 0
 
     async def flaky(url: str, **_kwargs) -> PageResult:
@@ -83,15 +85,114 @@ async def test_transient_failures_are_retried_not_cached(client, writer, monkeyp
         calls += 1
         return PageResult("failed", error="http 500")
 
-    monkeypatch.setattr(partner_http, "fetch_page_text", flaky)
+    monkeypatch.setattr(queue, "fetch_page_text", flaky)
     article = await add_article()
     url = f"{BASE}/{article['id']}/source-text"
-    first = (await client.post(url, headers=headers(writer))).json()["data"]
-    assert first["source_text_status"] == "failed"
-    assert first["source_text"] is None
-    assert first["source_text_error"] == "http 500"
+    first = await client.post(url, headers=headers(writer))
+    assert first.status_code == 202
+    data = first.json()["data"]
+    assert data["source_text_status"] == "pending"
+    assert data["source_text_error"] == "http 500"
+    assert data["source_text_attempts"] == 1
+    assert int(first.headers["retry-after"]) >= 5
+    # asking again while it waits does not hit the publisher again
     await client.post(url, headers=headers(writer))
-    assert calls == 2
+    assert calls == 1
+    # make it due, run the worker pass until the attempts are spent
+    for _ in range(4):
+        await fetch_one(
+            "UPDATE articles SET source_text_next_at = now() WHERE id = CAST(:id AS uuid) "
+            "AND source_text_status = 'pending' RETURNING id",
+            {"id": article["id"]},
+        )
+        await queue.process_due()
+    final = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
+    assert final["source_text_status"] == "failed"
+    assert final["source_text_error"] == "http 500"
+    assert calls == 4
+    # a give-up is final until asked for again on purpose
+    assert (await client.post(url, headers=headers(writer))).status_code == 200
+    assert calls == 4
+
+
+@pytest.mark.asyncio
+async def test_paced_host_queues_the_request_without_spending_attempts(
+    client, writer, monkeypatch
+) -> None:
+    results = [
+        PageResult(
+            "deferred",
+            error="host is being paced (rate_limited); next try in 40s",
+            retry_after_s=40.0,
+        ),
+        PageResult("ok", text="Text once the host allowed it."),
+    ]
+
+    async def paced(url: str, **_kwargs) -> PageResult:
+        return results.pop(0)
+
+    monkeypatch.setattr(queue, "fetch_page_text", paced)
+    article = await add_article()
+    url = f"{BASE}/{article['id']}/source-text"
+    reply = await client.post(url, headers=headers(writer))
+    assert reply.status_code == 202
+    data = reply.json()["data"]
+    assert data["source_text_status"] == "pending" and data["source_text_attempts"] == 0
+    assert data["source_text_next_attempt_at"]
+    assert data["source_text"] is None
+    # nothing is due yet, so a pass does nothing
+    assert await queue.process_due() == {}
+    await fetch_one(
+        "UPDATE articles SET source_text_next_at = now() WHERE id = CAST(:id AS uuid) RETURNING id",
+        {"id": article["id"]},
+    )
+    assert await queue.process_due() == {"ok": 1}
+    done = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
+    assert done["source_text_status"] == "ok"
+    assert done["source_text"] == "Text once the host allowed it."
+    assert done["source_text_attempts"] == 0 and done["source_text_next_attempt_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_defer_only_queues_and_one_page_per_host_per_pass(client, writer, fetched) -> None:
+    first, second = (
+        await add_article(canonical_suffix="q1"),
+        await add_article(canonical_suffix="q2"),
+    )
+    for item in (first, second):
+        await fetch_one(
+            "UPDATE articles SET canonical_url = 'https://same-host.example.net/' || id::text "
+            "WHERE id = CAST(:id AS uuid) RETURNING id",
+            {"id": item["id"]},
+        )
+        reply = await client.post(
+            f"{BASE}/{item['id']}/source-text?defer=true", headers=headers(writer)
+        )
+        assert reply.status_code == 202
+    assert fetched == []
+    assert await queue.process_due() == {"ok": 1, "waiting": 1}
+    assert len(fetched) == 1
+    assert await queue.process_due() == {"ok": 1}
+
+
+@pytest.mark.asyncio
+async def test_list_filters_and_reports_source_text_state(client, writer, fetched) -> None:
+    ready, untouched = (
+        await add_article(canonical_suffix="r1"),
+        await add_article(canonical_suffix="r2"),
+    )
+    await client.post(f"{BASE}/{ready['id']}/source-text", headers=headers(writer))
+
+    def ids(reply) -> set[str]:
+        return {item["id"] for item in reply.json()["data"]}
+
+    ok = await client.get(f"{BASE}?source_text=ok", headers=headers(writer))
+    assert ready["id"] in ids(ok) and untouched["id"] not in ids(ok)
+    assert all(item["source_text_status"] == "ok" for item in ok.json()["data"])
+    none = await client.get(f"{BASE}?source_text=none", headers=headers(writer))
+    assert untouched["id"] in ids(none) and ready["id"] not in ids(none)
+    bad = await client.get(f"{BASE}?source_text=bogus", headers=headers(writer))
+    assert bad.status_code == 400
 
 
 @pytest.mark.asyncio
@@ -296,3 +397,65 @@ async def test_amp_twin_still_obeys_robots(client, open_network) -> None:
     )
     assert result.status == "failed"
     assert "/amp/story" not in seen
+
+
+@pytest.mark.asyncio
+async def test_http_article_links_are_upgraded_to_https(client, open_network) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.url.scheme}://{request.url.path}")
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(200, text=PAGE, headers={"content-type": "text/html"})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    result = await page_fetcher.fetch_page_text("http://upgrade-pub.example.net/story", client=http)
+    assert result.status == "ok"
+    assert seen and all(item.startswith("https://") for item in seen)
+
+
+@pytest.mark.asyncio
+async def test_http_only_publisher_fails_with_a_plain_reason(client, open_network) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no tls")
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+    result = await page_fetcher.fetch_page_text("http://plain-pub.example.net/story", client=http)
+    assert result.status == "failed"
+    assert "allow_http" not in (result.error or "")
+    assert "plain http" in (result.error or "")
+
+
+@pytest.mark.asyncio
+async def test_one_refused_article_does_not_park_the_host(client, open_network) -> None:
+    routes = {
+        "/robots.txt": httpx.Response(200, text="User-agent: *\nAllow: /\n"),
+        "/paywalled": httpx.Response(403, text="members only"),
+        "/open": httpx.Response(200, text=PAGE, headers={"content-type": "text/html"}),
+    }
+    http = mock_client(routes)
+    first = await page_fetcher.fetch_page_text(
+        "https://mixed-pub.example.net/paywalled", client=http
+    )
+    assert first.status == "blocked"
+    second = await page_fetcher.fetch_page_text("https://mixed-pub.example.net/open", client=http)
+    assert second.status == "deferred"  # only the polite 5s gap between two pages
+    # the host's feed bucket was never touched by the refused article
+    assert (await page_fetcher.get_ledger().decide("mixed-pub.example.net")).allowed
+
+
+@pytest.mark.asyncio
+async def test_feed_text_is_kept_once_and_not_refetched(client, writer, fetched) -> None:
+    from news_api.articles.infrastructure.repo import store_feed_text
+
+    article = await add_article()
+    body = "Full text carried by the feed entry. " * 20
+    assert await store_feed_text(str(article["id"]), body, ttl_days=7) is True
+    # identical text on the next poll must not renew the retention window
+    assert await store_feed_text(str(article["id"]), body, ttl_days=7) is False
+    url = f"{BASE}/{article['id']}/source-text"
+    data = (await client.post(url, headers=headers(writer))).json()["data"]
+    assert data["source_text"] == body
+    assert data["source_text_origin"] == "feed"
+    assert fetched == []  # the publisher was never contacted

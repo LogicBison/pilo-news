@@ -20,6 +20,10 @@ from news_api.platform.db import fetch_all, fetch_one, session_scope
 from news_api.platform.errors import Conflict, NotFound
 
 PROCESSING_STATES = ("new", "parsed", "summarized", "ready")
+SOURCE_TEXT_STATES = ("none", "pending", "ok", "blocked", "failed", "skipped")
+# A request that has waited this long in the queue is given up on, with a reason.
+QUEUE_MAX_AGE_HOURS = 24
+MAX_ATTEMPTS = 4
 ARTICLE_STATUSES = ("draft", "published", "hidden", "archived")
 
 PROCESSING_SQL = """(CASE
@@ -28,20 +32,27 @@ PROCESSING_SQL = """(CASE
     WHEN COALESCE(a.summary, '') <> '' THEN 'summarized'
     ELSE 'new' END)"""
 
+# Stored state, with an elapsed retention window reported as 'expired'.
+SOURCE_TEXT_STATE_SQL = """(CASE WHEN a.source_text_status IS NULL THEN NULL
+    WHEN a.source_text_expires_at <= now() THEN 'expired'
+    ELSE a.source_text_status END)"""
+
 LIST_COLUMNS = f"""
     a.id, i.slug AS industry, a.language, a.title, a.canonical_url, a.publisher,
     a.published_at, a.fetched_at, a.updated_at, a.status, a.summary_source,
-    a.revision, a.source_id, a.score, {PROCESSING_SQL} AS processing
+    a.revision, a.source_id, a.score, {PROCESSING_SQL} AS processing,
+    {SOURCE_TEXT_STATE_SQL} AS source_text_status
 """
 
 DETAIL_COLUMNS = (
     LIST_COLUMNS
     + """, a.excerpt, a.summary, a.summary_language, a.content, a.content_updated_at,
     CASE WHEN a.source_text_expires_at > now() THEN a.source_text END AS source_text,
-    CASE WHEN a.source_text_status IS NULL THEN NULL
-         WHEN a.source_text_expires_at <= now() THEN 'expired'
-         ELSE a.source_text_status END AS source_text_status,
-    a.source_text_error, a.source_text_fetched_at, a.source_text_expires_at"""
+    a.source_text_error, a.source_text_attempts,
+    CASE WHEN a.source_text_status = 'pending' THEN a.source_text_next_at END
+        AS source_text_next_at,
+    a.source_text_requested_at, a.source_text_origin, a.source_text_fetched_at,
+    a.source_text_expires_at"""
 )
 
 
@@ -51,6 +62,7 @@ class ArticleFilter:
     language: str | None = None
     status: str | None = None
     processing: str | None = None
+    source_text: str | None = None
     publisher: str | None = None
     source_id: str | None = None
     query: str | None = None
@@ -74,6 +86,11 @@ def _where(filters: ArticleFilter) -> tuple[str, dict[str, Any]]:
     if filters.processing:
         clauses.append(f"{PROCESSING_SQL} = :processing")
         params["processing"] = filters.processing
+    if filters.source_text == "none":
+        clauses.append(f"({SOURCE_TEXT_STATE_SQL} IS NULL OR {SOURCE_TEXT_STATE_SQL} = 'expired')")
+    elif filters.source_text:
+        clauses.append(f"{SOURCE_TEXT_STATE_SQL} = :source_text")
+        params["source_text"] = filters.source_text
     if filters.publisher:
         clauses.append("lower(a.publisher) = lower(:publisher)")
         params["publisher"] = filters.publisher
@@ -222,6 +239,7 @@ async def source_text_context(article_id: str) -> dict[str, Any] | None:
 async def store_source_text(
     article_id: str, *, status: str, text_value: str | None, error: str | None, ttl_days: int
 ) -> None:
+    """Record a final outcome (text, refusal or give-up) and leave the queue."""
     async with session_scope() as session:
         await session.execute(
             text(
@@ -230,8 +248,12 @@ async def store_source_text(
                     source_text = :text_value,
                     source_text_status = :status,
                     source_text_error = :error,
+                    source_text_origin = 'page',
                     source_text_fetched_at = now(),
-                    source_text_expires_at = now() + make_interval(days => :days)
+                    source_text_expires_at = now() + make_interval(days => :days),
+                    source_text_requested_at = NULL,
+                    source_text_next_at = NULL,
+                    source_text_attempts = 0
                 WHERE id = CAST(:id AS uuid)
                 """
             ),
@@ -242,6 +264,66 @@ async def store_source_text(
                 "error": error,
                 "days": ttl_days,
             },
+        )
+
+
+async def enqueue_source_text(article_id: str) -> bool:
+    """Ask for the page text. Idempotent: a request already waiting is left as it is."""
+    row = await fetch_one(
+        """
+        UPDATE articles SET
+            source_text = NULL, source_text_status = 'pending', source_text_error = NULL,
+            source_text_origin = NULL, source_text_requested_at = now(),
+            source_text_next_at = now(), source_text_attempts = 0,
+            source_text_fetched_at = NULL,
+            source_text_expires_at = now() + make_interval(hours => :hours)
+        WHERE id = CAST(:id AS uuid) AND source_text_status IS DISTINCT FROM 'pending'
+        RETURNING id
+        """,
+        {"id": article_id, "hours": QUEUE_MAX_AGE_HOURS},
+    )
+    return row is not None
+
+
+async def claim_source_text(*, limit: int, article_id: str | None = None) -> list[dict[str, Any]]:
+    """Take due requests. Rows are leased for five minutes so two workers never share one."""
+    return await fetch_all(
+        """
+        WITH due AS (
+            SELECT id FROM articles
+            WHERE source_text_status = 'pending' AND source_text_next_at <= now()
+              AND (CAST(:only AS uuid) IS NULL OR id = CAST(:only AS uuid))
+            ORDER BY source_text_requested_at
+            LIMIT :limit FOR UPDATE SKIP LOCKED
+        )
+        UPDATE articles a SET source_text_next_at = now() + interval '5 minutes'
+        FROM due WHERE a.id = due.id
+        RETURNING a.id, a.canonical_url, a.source_text_attempts AS attempts,
+            a.source_text_requested_at AS requested_at,
+            (SELECT s.licence_type FROM sources s WHERE s.id = a.source_id) AS licence_type,
+            (SELECT COALESCE(s.allow_http, FALSE) FROM sources s WHERE s.id = a.source_id)
+                AS allow_http
+        """,
+        {"limit": limit, "only": article_id},
+    )
+
+
+async def reschedule_source_text(
+    article_id: str, *, delay_s: float, error: str | None, attempt: bool
+) -> None:
+    """Put a request back in the queue for later; `attempt` spends one of its tries."""
+    async with session_scope() as session:
+        await session.execute(
+            text(
+                """
+                UPDATE articles SET
+                    source_text_next_at = now() + make_interval(secs => :delay),
+                    source_text_error = :error,
+                    source_text_attempts = source_text_attempts + :spent
+                WHERE id = CAST(:id AS uuid) AND source_text_status = 'pending'
+                """
+            ),
+            {"id": article_id, "delay": delay_s, "error": error, "spent": 1 if attempt else 0},
         )
 
 

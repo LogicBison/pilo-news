@@ -14,6 +14,7 @@ from news_api.articles.application.queue import (
     recover_orphans,
     scheduler_tick,
 )
+from news_api.articles.application.source_text import process_due
 from news_api.articles.infrastructure.partner_repo import purge_expired_source_text
 from news_api.offers.application.scheduler import offer_scheduler_tick
 from news_api.platform.cache import close_redis, get_redis
@@ -49,6 +50,7 @@ async def run_worker() -> None:
     last_schedule = 0.0
     last_offer_schedule = 0.0
     last_purge = 0.0
+    last_text_pass = 0.0
     try:
         while not stop.is_set():
             now = time.monotonic()
@@ -67,6 +69,14 @@ async def run_worker() -> None:
                     await offer_scheduler_tick()
                 except Exception as exc:
                     log.warning("worker.offer_scheduler_error", error=type(exc).__name__)
+            if now - last_text_pass >= 15:
+                last_text_pass = now
+                try:
+                    done = await process_due(limit=20)
+                    if done:
+                        log.info("worker.source_text_pass", **done)
+                except Exception as exc:
+                    log.warning("worker.source_text_error", error=type(exc).__name__)
             if now - last_purge >= 3600:
                 last_purge = now
                 try:

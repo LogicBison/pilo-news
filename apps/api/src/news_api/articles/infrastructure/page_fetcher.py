@@ -35,9 +35,11 @@ AMP_MAX_WAIT_S = 10.0
 
 @dataclass(frozen=True)
 class PageResult:
-    status: str  # ok | blocked | failed
+    # ok | blocked (refused for good) | failed (could not read it) | deferred (try later)
+    status: str
     text: str = ""
     error: str | None = None
+    retry_after_s: float = 0.0
 
 
 def _decode(body: bytes, content_type: str | None) -> str:
@@ -52,6 +54,14 @@ def _decode(body: bytes, content_type: str | None) -> str:
         return body.decode(charset, errors="replace")
     except LookupError:
         return body.decode("utf-8", errors="replace")
+
+
+def _page_problem(exc: ValueError) -> str:
+    """Feed-validation wording does not fit an article page; say what actually happened."""
+    message = str(exc)
+    if "allow_http" in message:
+        return "this page is only offered over plain http, which this source does not allow"
+    return message.replace("feed_url", "page url").replace("feed host", "page host")
 
 
 async def _fetch_html(
@@ -73,25 +83,28 @@ async def _fetch_html(
                 ),
             )
         except ValueError as exc:
-            return PageResult("blocked", error=str(exc)), "", url
+            return PageResult("blocked", error=_page_problem(exc)), "", url
         if not allowed:
             return PageResult("blocked", error="robots.txt disallows this page"), "", url
-        decision = await ledger.decide(host, crawl_delay=crawl_delay)
+        # Page downloads keep their own pacing row: a publisher refusing article pages
+        # must not park the feed poll for the same host, nor the other way round.
+        bucket = f"page:{host}"
+        decision = await ledger.decide(bucket, crawl_delay=crawl_delay)
         if not decision.allowed and decision.note == "floor" and decision.wait_s <= wait_up_to:
             # The polite gap between two requests to one host is shorter than we are
             # willing to wait here: honour it, then ask again.
             await asyncio.sleep(decision.wait_s + 0.05)
-            decision = await ledger.decide(host, crawl_delay=crawl_delay)
+            decision = await ledger.decide(bucket, crawl_delay=crawl_delay)
         if not decision.allowed:
             wait = int(decision.wait_s)
-            error = f"rate limited ({decision.reason}); retry in {wait}s"
-            return PageResult("failed", error=error), "", url
+            error = f"host is being paced ({decision.reason}); next try in {wait}s"
+            return PageResult("deferred", error=error, retry_after_s=decision.wait_s), "", url
         try:
             request_url, host_headers, extensions = await _pin_to_address(
                 url, allow_http=allow_http, allow_private=permit_private
             )
         except ValueError as exc:
-            return PageResult("blocked", error=str(exc)), "", url
+            return PageResult("blocked", error=_page_problem(exc)), "", url
         async with http.stream(
             "GET", request_url, headers={**headers, **host_headers}, extensions=extensions
         ) as response:
@@ -105,22 +118,24 @@ async def _fetch_html(
                 continue
             if status in (401, 403):
                 body = await _read_capped(response)
-                await ledger.record(host, "challenge" if is_challenge(body) else "denied")
+                # One refused article (often a paywall) says nothing about the others:
+                # only an anti-bot challenge earns a host-wide pause.
+                await ledger.record(bucket, "challenge" if is_challenge(body) else "http_4xx")
                 refusal = PageResult("blocked", error=f"publisher refused access (http {status})")
                 return refusal, "", url
             if status in (429, 503):
-                await ledger.record(host, "rate_limited")
+                await ledger.record(bucket, "rate_limited")
                 error = f"http {status}: publisher asked us to slow down"
-                return PageResult("failed", error=error), "", url
+                return PageResult("deferred", error=error, retry_after_s=300.0), "", url
             if status >= 400:
-                await ledger.record(host, "http_4xx" if status < 500 else "http_5xx")
+                await ledger.record(bucket, "http_4xx" if status < 500 else "http_5xx")
                 return PageResult("failed", error=f"http {status}"), "", url
             body = await _read_capped(response)
             declared = response.headers.get("content-type") or ""
             if is_challenge(body):
-                await ledger.record(host, "challenge")
+                await ledger.record(bucket, "challenge")
                 return PageResult("blocked", error="anti-bot challenge page"), "", url
-            await ledger.record(host, "ok")
+            await ledger.record(bucket, "ok")
             if declared and not declared.lower().startswith(HTML_TYPES):
                 kind = declared.split(";")[0]
                 return PageResult("failed", error=f"not an HTML page ({kind})"), "", url
@@ -136,32 +151,55 @@ async def fetch_page_text(
     """Page text by rule, in order: the HTML itself, data embedded in it, its AMP twin.
 
     Scripts are never executed. Paywalls, logins and anti-bot challenges stay
-    refusals; none of the fallbacks tries to get around them.
+    refusals; none of the fallbacks tries to get around them. A feed that links
+    ``http://`` pages is upgraded to https first; plain http is used only when the
+    source allows it and the secure address cannot be reached.
     """
     http = client or httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False)
     try:
-        refusal, html, final_url = await _fetch_html(http, url, allow_http=allow_http)
-        if refusal:
-            return refusal
-        text, failure = resolve_html(html)
-        if text:
-            return PageResult("ok", text=text)
-        amp_url = find_amp_url(html, final_url)
-        if amp_url and amp_url != final_url:
-            refusal, amp_html, _ = await _fetch_html(
-                http, amp_url, allow_http=allow_http, wait_up_to=AMP_MAX_WAIT_S
-            )
-            if refusal is None:
-                text, amp_failure = resolve_html(amp_html)
-                if text:
-                    return PageResult("ok", text=text)
-                failure = failure or amp_failure
-        if failure:
-            return PageResult("failed", error=failure)
-        return PageResult("failed", error="no article text found (paywall or script-rendered page)")
+        parts = urlsplit(url)
+        if parts.scheme == "http":
+            secure = parts._replace(
+                scheme="https", netloc=parts.netloc.removesuffix(":80")
+            ).geturl()
+            try:
+                return await _fetch_page(http, secure, allow_http=allow_http)
+            except (httpx.HTTPError, ValueError) as exc:
+                log.info(
+                    "page_fetch.https_upgrade_failed", host=parts.hostname, error=type(exc).__name__
+                )
+                if not allow_http:
+                    return PageResult(
+                        "failed",
+                        error="publisher page is not reachable over https and this source "
+                        "does not allow plain http",
+                    )
+        return await _fetch_page(http, url, allow_http=allow_http)
     except (httpx.HTTPError, ValueError) as exc:
         log.info("page_fetch.error", host=urlsplit(url).hostname, error=type(exc).__name__)
         return PageResult("failed", error=f"fetch failed: {type(exc).__name__}")
     finally:
         if client is None:
             await http.aclose()
+
+
+async def _fetch_page(http: httpx.AsyncClient, url: str, *, allow_http: bool) -> PageResult:
+    refusal, html, final_url = await _fetch_html(http, url, allow_http=allow_http)
+    if refusal:
+        return refusal
+    text, failure = resolve_html(html)
+    if text:
+        return PageResult("ok", text=text)
+    amp_url = find_amp_url(html, final_url)
+    if amp_url and amp_url != final_url:
+        refusal, amp_html, _ = await _fetch_html(
+            http, amp_url, allow_http=allow_http, wait_up_to=AMP_MAX_WAIT_S
+        )
+        if refusal is None:
+            text, amp_failure = resolve_html(amp_html)
+            if text:
+                return PageResult("ok", text=text)
+            failure = failure or amp_failure
+    if failure:
+        return PageResult("failed", error=failure)
+    return PageResult("failed", error="no article text found (paywall or script-rendered page)")

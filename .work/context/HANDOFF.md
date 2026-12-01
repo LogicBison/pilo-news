@@ -2,10 +2,12 @@
 
 ## Session status
 
-**Closed:** 2026-11-30 - a publisher login wall is a failed source-text fetch, and HeraldFox labels the story paywalled once that result is stored. No ticket ref (owner: no ref). Not deployed.
+**Closed:** 2026-11-30 - source-text requests queue behind host pacing, feed text is kept, and a theme class no longer looks like a paywall. Whole tree committed and pushed. No ticket ref. Not deployed.
 **Updated:** 2026-11-30
-**Repository state:** `main` carries the login-wall label in this close commit. Not deployed. No task registry, no `.work/active-ref`.
-**Recommended pick-up:** `.work/plans/NEXT.md` — deploy the fail-closed AI switch and this login-wall label.
+**Repository state:** `main` includes the source-text queue (migrations 026 and 027) and the extractor fix. Not deployed. No task registry, no `.work/active-ref`.
+**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit with the fail-closed AI switch.
+
+**Update 2026-11-30 (false paywall):** `menu-ani-1` on `<body>` and `is-highlight-shares` matched the noise list as substrings, so the Suardíaz page extracted 0 characters and the fetcher stored "paywall or script-rendered". Noise is now a whole class token, and `html`/`body` are never skipped. Re-fetch of that page: 3628 characters, 21 paragraphs, no failure. api ruff, format, and mypy clean; **359 passed**. Owner waived touch-scope and blast-radius. MOD-06 not written. Committed this close. Not deployed.
 
 **Update 2026-11-30 (login wall):** a login form inside the article is now `failed` / `publisher login wall` (SPEC R21). Public cards expose `paywalled`, and HeraldFox shows "Paywalled" / "De pago" by the title (R22). Proven on the Diario Médico page for `005e3b97-3a48-5c3a-bfab-5ea4efd57c3b`: `text_chars 0`, `failure publisher login wall`. api tests for the extractor and the public card passed; web `tsc` and message check passed (646 keys). The label shows only after a source-text fetch stores that error. That article is not in the local database. Touch-scope and blast-radius were not run.
 
@@ -29,15 +31,16 @@
 
 ## Latest action (@ai-director)
 
-**Date:** 2026-11-29
-**Request:** "the system must keep track of the downloaded articles, and their status, including if it has been parsed and summary generated and ready to be used" and "provide secure API endpoints for a 3rd-party system (properly authenticated) to download the articles using multiple filters, including the status… fetch the content… and post it back to update title, content, summary."
-**Classified bucket:** feature-spec
+**Date:** 2026-11-30
+**Request:** "verify the uncommitted changes, and make sure all is reliable and ready for production."
+**Classified bucket:** code-verify
 **Routing confidence:** high
 **Executed:**
-1. aborted at the confirm gate — the close arrived before `y` on `@feature-spec intake`
-**User correction:** none
-**Blockers:** spec not written
-**Next recommended:** `@feature-spec intake` for the partner article API
+1. `@code-verify uncommitted` → false paywall in `text_extract.py` (substring noise). Touch-scope and blast-radius waived by the owner in the same message.
+2. Fixed the noise match (whole class token; never skip `html`/`body`) and added a regression. Live Suardíaz fetch: 3628 characters, failure none. api ruff/format/mypy clean, **359 passed**.
+**User correction:** do not run touch-scope or blast-radius
+**Blockers:** MOD-06 not written. Not committed. Not deployed.
+**Next recommended:** `@session-control close commit`
 
 ## Cross-framework action (@x-director)
 
@@ -343,6 +346,7 @@ Not verified: production HTTPS after the duplicate-directive fix (`nginx -t`, re
 
 | Date | Session | Artifacts |
 |------|---------|-----------|
+| 2026-11-30 | **Source-text queue and false paywall** | migrations `026`/`027`, `source_text.py`, partner queue, feed text kept, noise match is a whole class token (`html`/`body` never skipped). Suardíaz re-fetch: 3628 characters, no failure. api **359 passed**. Owner waived touch-scope and blast-radius. MOD-06 not written. No ticket ref. Not deployed. |
 | 2026-11-30 | **Login wall labeled** | `text_extract.py` (`publisher login wall`), `page_fetcher.py`, public `paywalled` on the article card, HeraldFox "Paywalled" / "De pago" by the title. SPEC amendment 02 (R21, R22). Owner: no ticket ref. Not deployed. |
 | 2026-11-29 | **Partner article API routed, not specced. Co-author lines stripped elsewhere** | No code in this repo. Feeds are plain HTTP; the model key is only for summaries, desk briefs, picks, and offer drafts. Intake not run. Force-pushed rewritten history on `tools-teleprompt`, `system-billing`, `CODEIVA`, `pilo.ai.logicbison`, `tools-transcript`, `pilo.ai.ui.logicbison`. Repo search for `cursoragent@cursor.com` is 0 on each. Account search still listed 34 old SHAs, including `395c72a`, which has diverged from the new `pilo.ai.logicbison` main `cd4abcb`. |
 | 2026-11-26 | **AI spend leak hunt + fail-closed switch** | `ai_client.py` (env `AI_ENABLED` is the master switch over the admin row), `settings.py` (`ai_enabled` default `False`), `fetcher.py` + `provisioning/domain/profile.py` (source credentials only from `FEED_*`); tests `test_an_admin_override_cannot_enable_a_disabled_deployment`, `test_a_source_cannot_send_the_apps_own_secrets`, `test_a_profile_only_names_feed_secrets`. Gates: ruff/format/mypy clean, **306 passed**. Not deployed. Evidence: `tmp/20261125-spent20/` (untracked). |

@@ -46,6 +46,8 @@ class Candidate:
     # A proprietary source may only be shown as headline + link: no excerpt, no
     # generated summary. Enforced at ingestion so every surface is consistent.
     headline_only: bool = False
+    # Full text the publisher put in its own feed entry; kept temporarily, never shown.
+    body: str = ""
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class FeedItem:
     published_at: datetime
     excerpt: str
     publisher: str
+    body: str = ""
 
 
 @dataclass(frozen=True)

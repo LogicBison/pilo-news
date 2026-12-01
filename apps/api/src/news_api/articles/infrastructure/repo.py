@@ -446,3 +446,27 @@ async def overlap_share(
         params,
     )
     return round(float(row["share"]), 3) if row else 0.0
+
+
+async def store_feed_text(article_id: str, body: str, *, ttl_days: int) -> bool:
+    """Keep the full text a feed entry carried, for the processing worker only.
+
+    A page download still fresh is left alone, and identical text does not renew the
+    window, so the retention clock runs from when the text first arrived.
+    """
+    row = await fetch_one(
+        """
+        UPDATE articles SET
+            source_text = :body, source_text_status = 'ok', source_text_error = NULL,
+            source_text_origin = 'feed', source_text_fetched_at = now(),
+            source_text_expires_at = now() + make_interval(days => :days),
+            source_text_requested_at = NULL, source_text_next_at = NULL, source_text_attempts = 0
+        WHERE id = CAST(:id AS uuid)
+          AND source_text IS DISTINCT FROM :body
+          AND NOT (COALESCE(source_text_origin = 'page', FALSE)
+                   AND source_text_status = 'ok' AND source_text_expires_at > now())
+        RETURNING id
+        """,
+        {"id": article_id, "body": body, "days": ttl_days},
+    )
+    return row is not None

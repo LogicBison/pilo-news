@@ -10,11 +10,13 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from xml.etree import ElementTree  # serialising only; parsing goes through defusedxml
 from xml.etree.ElementTree import ParseError
 
 from defusedxml import ElementTree as DefusedET  # type: ignore[import-untyped]
 
 from news_api.articles.domain.models import FeedItem
+from news_api.articles.infrastructure.text_extract import fragment_text
 from news_api.platform.clock import utcnow
 
 EMAIL_PUBLISHER_RE = re.compile(r"^(?P<email>[^@\s]+@[^@\s]+)\s*(?:\((?P<name>[^)]+)\))?$")
@@ -227,6 +229,18 @@ def _atom_link(entry: object) -> str:
     return fallback or _child_text(entry, "link")
 
 
+def _raw_text(entry: object, names: tuple[str, ...]) -> str:
+    """Child markup as the publisher wrote it: escaped HTML is text, nested tags are kept."""
+    for child in list(entry):  # type: ignore[call-overload]
+        if _local(child.tag) in names:
+            if len(child):
+                return (child.text or "") + "".join(
+                    ElementTree.tostring(part, encoding="unicode") for part in child
+                )
+            return child.text or ""
+    return ""
+
+
 def _first_text(entry: object, names: tuple[str, ...]) -> str:
     for name in names:
         value = _child_text(entry, name)
@@ -261,6 +275,9 @@ def _parse_json_feed(content: bytes, *, source_name: str, language: str) -> list
                 published_at=published_at or datetime.now(UTC),
                 excerpt=clean_text(str(body))[:280],
                 publisher=clean_text(str(payload.get("title") or source_name))[:120] or source_name,
+                body=fragment_text(
+                    str(entry.get("content_html") or entry.get("content_text") or "")
+                ),
             )
         )
     return items
@@ -317,6 +334,7 @@ def parse_feed(content: bytes, *, source_name: str, language: str) -> list[FeedI
                 published_at=published,
                 excerpt=excerpt,
                 publisher=publisher,
+                body=fragment_text(_raw_text(entry, ("encoded", "content"))),
             )
         )
     return items

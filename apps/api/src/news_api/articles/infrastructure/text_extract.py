@@ -22,11 +22,19 @@ SKIP_TAGS = {
     "footer", "aside", "button", "select", "dialog", "canvas", "audio", "video", "head",
 }  # fmt: skip
 BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "pre", "figcaption"}
-NOISE = re.compile(
-    r"(comment|share|social|cookie|consent|newsletter|subscribe|promo|advert|sponsor|"
-    r"sidebar|breadcrumb|related|recommend|menu|popup|modal|paywall|signup|banner|login)",
-    re.IGNORECASE,
+# Whole class tokens only. A substring match treats `menu-ani-1` on <body> as a menu
+# and `is-highlight-shares` as a share bar, and the article text is thrown away.
+_NOISE_WORDS = frozenset(
+    "comment share social cookie consent newsletter subscribe promo advert sponsor "
+    "sidebar breadcrumb related recommend menu popup modal paywall signup banner login".split()
 )
+
+
+def _noise(tag: str, marker: str) -> bool:
+    if tag in {"html", "body"} or not marker:
+        return False
+    tokens = re.split(r"[^a-z0-9]+", marker.lower())
+    return any(token in _NOISE_WORDS for token in tokens)
 
 
 class _Extractor(HTMLParser):
@@ -45,7 +53,7 @@ class _Extractor(HTMLParser):
                 self.block.append(" ")
             return
         marker = " ".join(value or "" for key, value in attrs if key in ("class", "id", "role"))
-        skips = tag in SKIP_TAGS or bool(marker and NOISE.search(marker))
+        skips = tag in SKIP_TAGS or _noise(tag, marker)
         if tag in BLOCK_TAGS:
             self._flush()
             if not skips and not self.skip_depth:
@@ -110,6 +118,15 @@ def extract_text(html: str) -> str:
         return ""
     unique = list(dict.fromkeys(paragraphs))
     return "\n\n".join(unique)[:MAX_CHARS].strip()
+
+
+def fragment_text(markup: str) -> str:
+    """Text of an HTML fragment (a feed entry's full content); empty when it is a stub."""
+    if "<" not in markup:
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", markup) if part.strip()]
+        joined = "\n\n".join(paragraphs)
+        return joined[:MAX_CHARS] if len(joined) >= MIN_CHARS else ""
+    return extract_text(f"<article>{markup}</article>")
 
 
 _JSON_SCRIPT = re.compile(

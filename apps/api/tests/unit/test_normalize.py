@@ -182,3 +182,24 @@ def test_parse_json_feed_maps_the_same_shape() -> None:
 def test_parse_json_feed_rejects_a_json_object_that_is_not_a_feed() -> None:
     with pytest.raises(ValueError):
         parse_feed(b'{"hello": "world"}', source_name="x", language="en")
+
+
+def test_feed_entries_keep_their_full_text_when_the_feed_carries_it() -> None:
+    from news_api.articles.infrastructure.normalize import parse_feed
+
+    paragraph = "<p>" + "Real reporting sentence. " * 12 + "</p>"
+    second = "<p>" + "A different paragraph follows. " * 12 + "</p>"
+    feed = (
+        '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>'
+        "<title>Pub</title>"
+        "<item><title>Full</title><link>https://pub.example.net/a</link>"
+        "<description>Short teaser</description>"
+        f"<content:encoded><![CDATA[{paragraph}{second}]]></content:encoded></item>"
+        "<item><title>Teaser</title><link>https://pub.example.net/b</link>"
+        "<description>Only a teaser</description></item>"
+        "</channel></rss>"
+    ).encode()
+    full, teaser = parse_feed(feed, source_name="Pub", language="en")
+    assert full.excerpt == "Short teaser"
+    assert "Real reporting sentence." in full.body and len(full.body) > 400
+    assert teaser.body == ""

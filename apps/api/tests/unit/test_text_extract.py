@@ -27,6 +27,21 @@ def test_falls_back_to_all_paragraphs_without_an_article_element() -> None:
     assert BODY in extract_text(html)
 
 
+def test_theme_animation_and_share_highlight_classes_keep_the_article() -> None:
+    html = f"""
+    <html><body class="wp-singular single-post menu-ani-1 hover-ani-1">
+    <article class="post">
+      <div class="entry-content is-highlight-shares"><p>{BODY}</p>
+      <p>Second paragraph with enough words to keep the story.</p></div>
+      <div class="share-bar"><p>Share this article on every social network</p></div>
+    </article>
+    </body></html>"""
+    text = extract_text(html)
+    assert BODY in text
+    assert "Second paragraph" in text
+    assert "Share this" not in text
+
+
 def test_a_stub_page_yields_nothing() -> None:
     assert (
         extract_text("<html><body><p>Please enable JavaScript to continue.</p></body></html>") == ""

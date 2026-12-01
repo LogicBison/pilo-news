@@ -23,6 +23,7 @@ from news_api.articles.infrastructure.repo import (
     purge_old_content,
     set_article_topics,
     set_summary,
+    store_feed_text,
     update_run,
     upsert_article,
 )
@@ -116,6 +117,7 @@ def _feed_candidates(
                 article_id=article_uuid(source.id, canonical, item.title),
                 topics=topics,
                 headline_only=headline_only,
+                body="" if headline_only else item.body,
             )
         )
     return candidates
@@ -275,6 +277,14 @@ async def run_ingest(
                     ARTICLES_SCORED.labels(industry=industry_slug, result="kept").inc()
                     article_id, inserted = await upsert_article(candidate)
                     candidate.article_id = article_id
+                    if candidate.body:
+                        # The feed already carried the text: keep it for the processing
+                        # worker so nobody has to fetch the page a second time.
+                        await store_feed_text(
+                            article_id,
+                            candidate.body,
+                            ttl_days=get_settings().source_text_ttl_days,
+                        )
                     await set_article_topics(article_id, [topic.id for topic in candidate.topics])
                     if inserted:
                         stats["new"] += 1

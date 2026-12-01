@@ -1,12 +1,14 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-11-30 (login-wall label committed; fail-closed switch still not on prd)
+**Updated:** 2026-11-30 (source-text queue committed; not on prd)
 
 ---
 
 ## Recommended next
 
-**Deploy** the fail-closed AI switch and the login-wall label (`git pull` + `./bin/start.sh --env prd up`). A source-text fetch that hits a login form stores `publisher login wall`; HeraldFox then shows Paywalled / De pago by the title. Not on prd until that deploy.
+**Deploy** this commit with the fail-closed AI switch and the login-wall label (`git pull` + `./bin/start.sh --env prd up`). Source-text requests wait for host pacing, feed text is kept, and a class token must match a noise word, so `menu-ani-1` no longer looks like a paywall. Not on prd until that deploy.
+
+**Done 2026-11-30:** source-text queue and the false-paywall fix. Owner said no ticket ref. Whole tree committed this close.
 
 **Done 2026-11-30:** login wall is a failed fetch (`publisher login wall`) and the public card carries `paywalled`. Owner said no ticket ref. Whole tree committed this close.
 
