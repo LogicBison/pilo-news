@@ -49,3 +49,4 @@ apps/web/blob-report/
 **/.next-keep
 # Generated per-channel nginx sites (rendered by ./bin/start.sh domains --write)
 ops/nginx/sites/
+**/secret
