@@ -1,12 +1,21 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-12-01 (source coverage and external summary pilot)
+**Updated:** 2026-12-02 (spend incident and web patch)
 
 ---
 
 ## Recommended next
 
-**Security incident (2026-12-02):** rotate every secret in `.env.prd`, commit and deploy the `next` 15.5.29 and web-environment fix, keep the compromised container's evidence in `/root/ir`, issue no DeepSeek key before that. Then plan the Next 16 upgrade. Details: `.work/context/HANDOFF.md`.
+**Close the 2026-12-02 incident:** confirm on prd that `web` runs `next` 15.5.29 with no secrets and `AI_API_KEY` is empty, finish password rotation and the admin audit review. Note that rotating `SECRET_KEY` requires new partner keys. Then measure the client backlog and plan Next 16.
+
+**Done 2026-12-02:** web patch (`46fffbd`), partner AI-free test, client guide correction, new partner key (owner reports the client works).
+
+## Partner AI-free check review
+
+- AI-assisted: yes. Boundaries crossed: none (one contract test and docs).
+- New cross-boundary dependencies: none. Production code unchanged.
+- Test isolation: ok, test database only. Human architectural review: optional.
+- Recommendation: `merge_ok`. Open: measure the unsummarized backlog against the client's 4,000-row read limit.
 
 ## Web exposure fix review
 

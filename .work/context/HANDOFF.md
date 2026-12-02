@@ -2,8 +2,23 @@
 
 ## Session status
 
-**Closed:** 2026-12-01 - prioritized partner-summarized articles in the homepage bundle and added a regression test.
-**Updated:** 2026-12-01
+**Closed:** 2026-12-02 - investigated unexplained DeepSeek spend, patched the web server, restored the partner client. No ticket ref.
+**Updated:** 2026-12-02
+
+**Incident summary (2026-12-02)**
+- Provider billed over USD 20 on the system-news key; the app ledger on prd showed 0 requests. Owner revoked the key.
+- Likely cause: React2Shell on `web` (`next` 15.1.8) while `web` held all of `.env.prd`. Log entries point to exploitation; attacker commands were not seen, so it is unproven.
+- Fix committed and pushed earlier in `46fffbd`: `next` 15.5.29, no `env_file` on `web`.
+- The client's 401 came from the `SECRET_KEY` rotation, which invalidates partner keys (`apps/api/src/news_api/platform/security.py:30`). Owner issued a new key and reports the client works.
+- Partner flow builds no AI client: `tests/contract/test_partner_ai_free.py`; api `pytest -q` 369 passed.
+
+**Open owner actions**
+- Confirm on prd: web `next` 15.5.29 with no secret variables; api `AI_API_KEY` empty.
+- Confirm database, Redis and SMTP passwords were changed; review the admin audit log; keep `/root/ir`.
+- Measure the unsummarized backlog against the client's 4,000-row read limit; `pilo.local.ai` fix not approved yet.
+- Plan Next 16; Next 15 security releases end 2027-01-31.
+
+**Previous close:** 2026-12-01 - prioritized partner-summarized articles in the homepage bundle.
 
 **Homepage summary priority (2026-12-01)** The homepage bundle previously sorted pinned stories first, then by freshness-weighted score. It ignored whether the article had a completed summary, so a high-score unsummarized article could outrank a summarized one. The bundle now ranks nonempty summaries first, then pins within each group, then freshness score. Partner `summary` write-back is the existing completion signal. A contract regression covers the worker-written summary, a pinned unsummarized story, and opposing score values. Focused regression: 1 passed. Full API verification: `pytest -q` 368 passed, Ruff check passed, `ruff format --check .` passed (191 files), and `mypy src` passed (135 files). Touch-scope passed. Blast-radius check warned `risk: medium`; MOD-06 output is recorded in NEXT.md. Not deployed.
 
@@ -55,6 +70,32 @@ The mocked API smoke check in the dev Compose service returned detail `200`, def
 **Recommended pick-up:** `.work/plans/NEXT.md` — spec the partner article API. The production deploy of the fail-closed switch is still open. Local checkouts of the six rewritten repositories must be reset onto the new history, not merged.
 
 ## Latest action (@ai-director)
+**Date:** 2026-12-02
+**Request:** "the client now gets API key is invalid; locate the leak and verify heraldfox fetches and serves articles"
+**Classified bucket:** debug
+**Routing confidence:** high
+**Executed:**
+1. Partner keys are hashed with `SECRET_KEY` (`platform/security.py:30`). Reproduced on the test DB: 200, then 401 "API key is invalid." after changing `SECRET_KEY`, then 200 with a new key. Agent error: the rotation steps did not say this, and an earlier check wrongly treated partner keys as independent.
+2. Public GETs on prd: health ok (db, redis, migrations), 12 channels serving articles, several fetched 2026-12-02; partner list without a key returns 401.
+**Not verified:** which key the owner revoked; client round trip on prd with a new key.
+**Next recommended:** owner issues a new partner key and updates the client endpoint
+
+## Earlier action (@ai-director)
+**Date:** 2026-12-02
+**Request:** "determine whether the local-ai client calling the partner API is the leak; fix it; verify the integration guide; keep article fetching and the client working without AI in this repo"
+**Classified bucket:** code-verify + docs
+**Routing confidence:** high
+**Executed:**
+1. Partner flow import closure (26 modules): `ai_client` unreachable. Real client code against a live API on the test DB, AI off and on: three summaries written, 0 provider hits; positive control 1 hit.
+2. Added `tests/contract/test_partner_ai_free.py`. api `pytest -q` 369 passed, ruff, format, mypy clean.
+3. Corrected the client guide; recorded a latent list-paging limit (40 pages, oldest first). Client repo not edited.
+**Verdict:** the partner API is not the leak. The likely path remains React2Shell on `web` (fixed in `46fffbd`).
+**Not run:** client against a real model, production counts, client machine config.
+**User correction:** none
+**Blockers:** production deploy state of `46fffbd` not confirmed in this session
+**Next recommended:** owner confirms prd version and measures the backlog
+
+## Earlier action (@ai-director)
 **Date:** 2026-12-02
 **Request:** "find the change deployed in the last 36 hours that caused DeepSeek calls despite AI_ENABLED=false (> USD 20); analyze the partner article API for unauthorized models"
 **Classified bucket:** code-verify (read-only investigation)

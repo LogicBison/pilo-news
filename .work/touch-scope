@@ -1,15 +1,19 @@
 {
   "ref": "SYSNEWS",
   "updated": "2026-12-02",
-  "goal": "Close the React2Shell exposure: patched next release and no secrets in the web container.",
+  "goal": "Prove and lock that the partner article flow never calls an AI provider; correct the client integration guide.",
   "allowed_paths": [
     ".work/context/HANDOFF.md",
     ".work/plans/NEXT.md",
     ".work/touch-scope",
     "apps/web/package.json",
     "apps/web/pnpm-lock.yaml",
-    "docker-compose.prd.yml"
+    "docker-compose.prd.yml",
+    "apps/api/tests/contract/test_partner_ai_free.py",
+    ".work/docs/guides/20261202-integration-from-local-ai-client.md"
   ],
   "allowed_patterns": [],
-  "notes": ["Owner approved the protected files apps/web/package.json, pnpm-lock.yaml and docker-compose.prd.yml on 2026-12-02."]
+  "notes": [
+    "Owner approved the protected files apps/web/package.json, pnpm-lock.yaml and docker-compose.prd.yml on 2026-12-02."
+  ]
 }
