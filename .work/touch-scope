@@ -1,17 +1,15 @@
 {
   "ref": "SYSNEWS",
-  "updated": "2026-12-01",
-  "goal": "Prioritize articles with a completed partner summary in the homepage bundle.",
+  "updated": "2026-12-02",
+  "goal": "Close the React2Shell exposure: patched next release and no secrets in the web container.",
   "allowed_paths": [
     ".work/context/HANDOFF.md",
     ".work/plans/NEXT.md",
     ".work/touch-scope",
-    "apps/api/src/news_api/publishing/infrastructure/repo.py",
-    "apps/api/tests/contract/test_bundle.py"
+    "apps/web/package.json",
+    "apps/web/pnpm-lock.yaml",
+    "docker-compose.prd.yml"
   ],
   "allowed_patterns": [],
-  "notes": [
-    "The homepage bundle ranks nonempty summaries ahead of unsummarized articles, while retaining pin ordering within each group and recency ranking after that.",
-    "A summary is considered complete when the existing partner summary field is nonempty; no API or worker contract changes."
-  ]
+  "notes": ["Owner approved the protected files apps/web/package.json, pnpm-lock.yaml and docker-compose.prd.yml on 2026-12-02."]
 }

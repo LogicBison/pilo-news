@@ -6,6 +6,20 @@
 
 ## Recommended next
 
+**Security incident (2026-12-02):** rotate every secret in `.env.prd`, commit and deploy the `next` 15.5.29 and web-environment fix, keep the compromised container's evidence in `/root/ir`, issue no DeepSeek key before that. Then plan the Next 16 upgrade. Details: `.work/context/HANDOFF.md`.
+
+## Web exposure fix review
+
+- AI-assisted: yes.
+- Boundaries crossed: web dependency and production compose.
+- New cross-boundary dependencies: none.
+- Test isolation: typecheck, lint, catalog checks, production image smoke; e2e not run.
+- Human architectural review: recommended (framework minor upgrade, production environment change).
+- Blast radius: a missing web setting would fall back to a default (domain, contact address); web has no secrets to lose.
+
+## Earlier recommendation
+
+
 Production refresh: pull the homepage ranking fix, run `./bin/start.sh --env prd up`, then verify summarized articles appear first on the Digital Technology homepage. Candidate source activation remains a separate logistics pilot step.
 
 The previous source-text release and the fail-closed AI switch are still recorded as pending production deployment in the handoff.

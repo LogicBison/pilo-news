@@ -97,9 +97,16 @@ services:
       dockerfile: Dockerfile.prd
     networks: [default]
     restart: unless-stopped
-    env_file: .env.prd
+    # No env_file: the web server faces the internet and gets no secrets, only
+    # the settings it reads.
     environment:
       API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:8080}
+      APP_ENV: ${APP_ENV:-prd}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3000}
+      APP_DOMAIN: ${APP_DOMAIN:-}
+      SN_CHANNEL_DOMAIN: ${SN_CHANNEL_DOMAIN:-}
+      SN_DEFAULT_INDUSTRY: ${SN_DEFAULT_INDUSTRY:-legal}
+      CONTACT_TO: ${CONTACT_TO:-news@heraldfox.com}
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     depends_on:

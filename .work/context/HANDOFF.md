@@ -55,6 +55,24 @@ The mocked API smoke check in the dev Compose service returned detail `200`, def
 **Recommended pick-up:** `.work/plans/NEXT.md` — spec the partner article API. The production deploy of the fail-closed switch is still open. Local checkouts of the six rewritten repositories must be reset onto the new history, not merged.
 
 ## Latest action (@ai-director)
+**Date:** 2026-12-02
+**Request:** "find the change deployed in the last 36 hours that caused DeepSeek calls despite AI_ENABLED=false (> USD 20); analyze the partner article API for unauthorized models"
+**Classified bucket:** code-verify (read-only investigation)
+**Routing confidence:** high
+**Executed:**
+1. Static trace and diff `5315ac9..2e89a30` → one provider sender (`ai_client.py:451`), gated by `AI_ENABLED`; no new model call found. Partner routes call no model. Local client `pilo.local.ai` defaults to local vLLM (Qwen3.5-9B, GLM-OCR); its live config was not found on this account.
+2. VS Code local history of `.env.prd`, hashes only → key `06f3b0b1` entered the local file 2026-11-26 03:15, saved again 2026-11-30 19:43 (O25 asked for host-only).
+**Not run:** tests, prd inspection, new provider billing export.
+**User correction:** none
+**Blockers:** attribution needs the per-key billing export and prd checks; whether prd holds `06f3b0b1` is unknown
+**Next recommended:** owner revokes the key, then sends the export and prd output
+**Prd evidence (owner-run, 2026-12-02):** HEAD `2e89a30`, api/web/worker up 20 h; worker `AI_ENABLED=false`, `AI_MODEL=deepseek-flash`; prd key hash `06f3b0b1`, same as the local `.env.prd` copy; `ai_usage` 202612 and 20261202 at 0 requests, no rows for 11-17 to 12-01; `platform_settings` empty. The `ai.call` log count was not in the paste. Revocation not confirmed.
+**Billing export (owner, `tmp/cost-december-02/`, daily CST buckets 11-28 to 12-02):** all system-news spend is on `sk-06dd…de4e` (fingerprint `06f3b0b1`), which the owner revoked 2026-12-02. 12-02: flash 3,562 requests, ~68.8k input and ~2.8k output tokens each, USD 20.51; `deepseek-v4-pro` 84 requests, USD 2.50. Tiny requests (about 6-14 input tokens) on that key from 11-28, before the 12-01 deploy, and one v4-pro 84-in/8-out request on 12-01. The app's prompts and model setting do not match this. Inference: another client held the key. Owner declined a search for copies; do not run one.
+**Likely leak (2026-12-02, code audit):** `apps/web/package.json` pins `next` 15.1.8, inside the React2Shell unauthenticated RCE range (CVE-2025-55182; https://nextjs.org/blog/CVE-2025-66478), and `docker-compose.prd.yml` gives `web` the whole `.env.prd`, including `AI_API_KEY`, though `apps/web/src` never reads it. Exploitation is unverified: prd web logs, `docker diff`, and running version not yet seen. Proposed, awaiting owner approval (protected files): upgrade `next`, replace the web `env_file` with the variables it reads. All secrets in `.env.prd` should be treated as exposed.
+**Prd evidence (owner-run, 2026-12-02):** web runs `next` 15.1.8; the web log has repeated `⨯ [Error: NEXT_REDIRECT]` entries, although `apps/web/src` never calls `redirect()`. Inference: React2Shell exploitation. Digest contents, `/tmp`, and non-cache filesystem changes not yet seen. Asked owner to preserve evidence and stop `web`.
+**Fix (owner approved, uncommitted, not deployed):** `next` 15.1.8 to 15.5.29; prd `web` lost `env_file` and receives seven non-secret settings. Dev web container: version 15.5.29, `tsc`, lint and `pnpm check` (646 keys, 5 themes) passed; production image built and 8 GET routes returned 200 against the dev API with no secret variables in the container. e2e, a11y and API tests not run. Next's official 15.x security support ends 2027-01-31; the 2026-12-15 release names 16.5.x.
+
+## Earlier action (@ai-director)
 
 **Date:** 2026-11-30
 **Request:** "verify the uncommitted changes, and make sure all is reliable and ready for production."
