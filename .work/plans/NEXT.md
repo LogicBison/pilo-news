@@ -1,14 +1,28 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-12-02 (spend incident and web patch)
+**Updated:** 2026-12-03 (channel list and Spanish feed shortlist)
 
 ---
 
 ## Recommended next
 
-**Close the 2026-12-02 incident:** confirm on prd that `web` runs `next` 15.5.29 with no secrets and `AI_API_KEY` is empty, finish password rotation and the admin audit review. Note that rotating `SECRET_KEY` requires new partner keys. Then measure the client backlog and plan Next 16.
+**Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+
+**Still open — Next 16 upgrade:** the web diff is uncommitted and outside the 2026-12-03 session commit. Commit, push and deploy it on its own request; on 2026-12-15 repin to the patched release ([plan and results](proposals/20261202-next16-upgrade.md)).
+
+**Done 2026-12-02:** incident follow-ups (owner reported) and the client backlog measurement.
 
 **Done 2026-12-02:** web patch (`46fffbd`), partner AI-free test, client guide correction, new partner key (owner reports the client works).
+
+## Next 16 upgrade review (MOD-06)
+
+- AI-assisted: yes.
+- Boundaries crossed: web framework and React versions, request routing file, lint setup, admin panel loading state.
+- New cross-boundary dependencies: none. No API, database or compose change.
+- Test isolation: throwaway compose project, removed afterwards.
+- Human architectural review: recommended (major framework upgrade carrying all channel routing).
+- Blast radius: every web page; rollback is a revert and redeploy.
+- Recommendation: `merge_ok` after owner review.
 
 ## Partner AI-free check review
 

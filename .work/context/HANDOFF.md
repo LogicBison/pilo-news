@@ -2,8 +2,20 @@
 
 ## Session status
 
+**Closed:** 2026-12-03 - listed the 12 channels and shortlisted three Spanish feeds for digital-technology. No ticket ref.
+**Updated:** 2026-12-03
+
+**Repository state:** this commit is `.work/` only. The Next 16 web upgrade stays uncommitted and is not on origin. No task registry, no `.work/active-ref`.
+
+**Recommended pick-up:** `.work/plans/NEXT.md` — discover the three Spanish feeds. Next 16 remains a local web diff.
+
+**This cycle (2026-12-03)**
+- Twelve channels, from `docs/channel-inventory.md`.
+- digital-technology keeps a story only on a subject-keyword hit. Xataka and Hipertextual are general, so Spanish stays thin beside the English specialist feeds.
+- Shortlist, fetched 2026-12-03, overlap unmeasured: Data Center Market `https://www.datacentermarket.es/feed/` (2/10), DCD Español `https://www.datacenterdynamics.com/es/rss/` (2/20), MuyComputerPRO `https://www.muycomputerpro.com/feed` (2/10).
+- The live keyword `centro de datos` misses the headline `centros de datos`.
+
 **Closed:** 2026-12-02 - investigated unexplained DeepSeek spend, patched the web server, restored the partner client. No ticket ref.
-**Updated:** 2026-12-02
 
 **Incident summary (2026-12-02)**
 - Provider billed over USD 20 on the system-news key; the app ledger on prd showed 0 requests. Owner revoked the key.
