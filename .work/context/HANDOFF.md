@@ -2,12 +2,12 @@
 
 ## Session status
 
-**Closed:** 2026-12-03 - listed the 12 channels and shortlisted three Spanish feeds for digital-technology. No ticket ref.
+**Closed:** 2026-12-03 - shipped the Next 16.4.6 web upgrade with the channel-list notes. No ticket ref.
 **Updated:** 2026-12-03
 
-**Repository state:** this commit is `.work/` only. The Next 16 web upgrade stays uncommitted and is not on origin. No task registry, no `.work/active-ref`.
+**Repository state:** whole tree committed and pushed. Web is Next 16.4.6 locally; production still needs a deploy. No task registry, no `.work/active-ref`.
 
-**Recommended pick-up:** `.work/plans/NEXT.md` — discover the three Spanish feeds. Next 16 remains a local web diff.
+**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit to production, then discover the three Spanish feeds. Repin Next on 2026-12-15.
 
 **This cycle (2026-12-03)**
 - Twelve channels, from `docs/channel-inventory.md`.

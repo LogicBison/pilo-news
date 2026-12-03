@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 
 import { Button, SelectField, TextArea, TextField } from "@/components/ui";
@@ -429,7 +429,7 @@ export function AdminConsole({
   const [loginError, setLoginError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
-  const [panelLoading, setPanelLoading] = useState(false);
+  const [settledRequest, setSettledRequest] = useState<object | null>(null);
 
   const [tab, setTab] = useState<Tab>("overview");
   const [focusTab, setFocusTab] = useState<Tab>("overview");
@@ -482,7 +482,7 @@ export function AdminConsole({
     setLoginError(notice);
     setStatus(null);
     setBusy(null);
-    setPanelLoading(false);
+    setSettledRequest(null);
     setArticleForm(null);
     setHideReason("");
     setConfirming(null);
@@ -645,17 +645,20 @@ export function AdminConsole({
     [auditAction, expire, locale],
   );
 
+  // A panel is loading until the request for the current view has settled.
+  const panelRequest = useMemo(() => ({ tab, industry, load }), [tab, industry, load]);
+  const panelLoading = Boolean(operator) && settledRequest !== panelRequest;
+
   useEffect(() => {
     if (!operator) return;
     let cancelled = false;
-    setPanelLoading(true);
-    void load(tab, industry).finally(() => {
-      if (!cancelled) setPanelLoading(false);
+    void panelRequest.load(panelRequest.tab, panelRequest.industry).finally(() => {
+      if (!cancelled) setSettledRequest(panelRequest);
     });
     return () => {
       cancelled = true;
     };
-  }, [operator, tab, industry, load]);
+  }, [operator, panelRequest]);
 
   function focusPanel() {
     requestAnimationFrame(() => panelRef.current?.focus());

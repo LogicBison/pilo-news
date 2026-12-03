@@ -140,7 +140,7 @@ function channelRequest(
   );
 }
 
-export function middleware(request: NextRequest): NextResponse {
+export function proxy(request: NextRequest): NextResponse {
   const { pathname, search } = request.nextUrl;
   const domain = channelDomain();
   const channel = channelOf(request, domain);
@@ -156,8 +156,7 @@ export function middleware(request: NextRequest): NextResponse {
   if (channel) return channelRequest(request, channel, pathname, search);
 
   if (pathname === "/") {
-    // Handled by app/page.tsx (Node runtime) so SN_DEFAULT_INDUSTRY is read at
-    // request time instead of being inlined into the edge bundle at build time.
+    // Handled by app/page.tsx, which reads SN_DEFAULT_INDUSTRY at request time.
     return withSecurity(NextResponse.next());
   }
 

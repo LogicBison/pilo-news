@@ -1,7 +1,7 @@
 /**
- * Host → channel resolution, shared by the edge middleware and the Node
- * runtime (canonical URLs, sitemaps, feeds). Pure functions only: this module
- * is imported from middleware, so it must not touch `next/headers` or Node APIs.
+ * Host → channel resolution, shared by the request proxy (`src/proxy.ts`)
+ * and the pages (canonical URLs, sitemaps, feeds). Pure functions only: this module
+ * is imported from the proxy, so it must not touch `next/headers` or Node APIs.
  *
  * Two deployment shapes are supported by the same tree:
  *

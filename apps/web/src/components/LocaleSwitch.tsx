@@ -4,6 +4,10 @@ import { usePathname } from "next/navigation";
 
 import { t, type Locale } from "@/lib/i18n";
 
+function rememberLocale(next: Locale) {
+  document.cookie = `sn_locale=${next}; path=/; max-age=31536000; samesite=lax`;
+}
+
 export function LocaleSwitch({ locale }: { locale: Locale }) {
   const pathname = usePathname() || "/";
   const target =
@@ -14,7 +18,7 @@ export function LocaleSwitch({ locale }: { locale: Locale }) {
         : pathname.replace(/^\/es/, "") || "/";
 
   const switchTo = (next: Locale) => {
-    document.cookie = `sn_locale=${next}; path=/; max-age=31536000; samesite=lax`;
+    rememberLocale(next);
     window.location.assign(next === locale ? pathname : target);
   };
 

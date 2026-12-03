@@ -8,7 +8,7 @@
 
 **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
 
-**Still open — Next 16 upgrade:** the web diff is uncommitted and outside the 2026-12-03 session commit. Commit, push and deploy it on its own request; on 2026-12-15 repin to the patched release ([plan and results](proposals/20261202-next16-upgrade.md)).
+**Done 2026-12-03:** Next 16.4.6 web upgrade committed with the whole tree. Deploy it, then repin on 2026-12-15 ([plan and results](proposals/20261202-next16-upgrade.md)).
 
 **Done 2026-12-02:** incident follow-ups (owner reported) and the client backlog measurement.
 

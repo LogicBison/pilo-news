@@ -50,7 +50,7 @@ languages.
 
 | Change | Work |
 |--------|------|
-| A third content language | add the locale to `SUPPORTED_LOCALES`, add `config/prompts/<locale>.json`, add `apps/web/src/messages/<locale>.json`, extend the middleware locale negotiation, and seed `industry_locales` rows |
+| A third content language | add the locale to `SUPPORTED_LOCALES`, add `config/prompts/<locale>.json`, add `apps/web/src/messages/<locale>.json`, extend the proxy locale negotiation, and seed `industry_locales` rows |
 | A new theme layout variant | add the preset to `DEFAULT_THEMES` and a `[data-layout]` block in `globals.css` |
 | A new CTA kind | extend the lead `kind` check in the leads schema and the form copy |
 | A new scoring signal | `apps/api/src/news_api/articles/domain/scoring.py` + fixtures |
