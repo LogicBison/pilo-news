@@ -57,7 +57,7 @@ curl --fail-with-body -sS -X PATCH \
   --data '{"summary":"La autoridad publicó el calendario de inspecciones. Las revisiones comienzan en enero.","summary_language":"es","expected_revision":1}'
 ```
 
-The example uses synthetic text and revision `1`. Use the actual detail response in the worker. Send only the three fields shown. The API accepts a summary up to 4,000 characters and returns the updated detail with a new `revision` and `summary_source: "partner"`. Keep source text, provider details, and process logs in the external workflow. The API rejects unknown PATCH fields. [PATCH schema](../../../apps/api/src/news_api/articles/http/partner.py#L232)
+The example uses synthetic text and revision `1`. Use the actual detail response in the worker. Send only the three fields shown. The API accepts a summary up to 4,000 characters and returns the updated detail with a new `revision` and `summary_source: "partner"`. Keep source text, provider details, and process logs in the external workflow. The API rejects unknown PATCH fields. A `title` in the body replaces the stored title. Omitting `title` leaves it. Every channel displays that stored title beside the summary. A summary write does not replace the title. [PATCH schema](../../../apps/api/src/news_api/articles/http/partner.py#L232)
 
 | Result | Worker action |
 |---|---|

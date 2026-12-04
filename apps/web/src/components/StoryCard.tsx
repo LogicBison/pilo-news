@@ -22,7 +22,9 @@ export async function StoryCard({ article, industry, locale, featured = false }:
       }`}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--sn-muted)]">
-        <span className="sn-chip">{article.publisher}</span>
+        {article.publisher ? (
+          <span className="sn-chip">{t(locale, "article.by", { name: article.publisher })}</span>
+        ) : null}
         {article.paywalled ? (
           <span className="sn-chip">{t(locale, "article.paywalled")}</span>
         ) : null}

@@ -197,3 +197,119 @@ async def test_channel_ai_switch_on_uses_the_budget_allowance(monkeypatch, clean
 
     assert result["stats"]["summary_budget"] == 2
     assert 1 <= len(calls) <= 2
+
+
+def _title_feed(source_id: str, excerpt: str):
+    async def fetch(incoming, **_kwargs):
+        title = "Feed replaced the headline" if incoming.id == source_id else "Other feed title"
+        return FetchOutcome(
+            incoming.id,
+            incoming.name,
+            "ok",
+            [
+                FeedItem(
+                    title=title,
+                    link=f"https://example.com/{incoming.id}/story",
+                    published_at=datetime.now(UTC),
+                    excerpt=excerpt,
+                    publisher=incoming.name,
+                )
+            ],
+        )
+
+    return fetch
+
+
+@pytest.mark.asyncio
+async def test_summary_keeps_the_received_title_on_every_channel(monkeypatch, client) -> None:
+    """A received title stays the displayed title beside the AI summary."""
+    from sqlalchemy import text
+
+    from news_api.articles.domain.models import Candidate
+    from news_api.articles.infrastructure.normalize import article_uuid, canonicalize_url
+    from news_api.articles.infrastructure.repo import list_topics, upsert_article
+    from news_api.channels.infrastructure.repo import get_channel
+    from news_api.platform.clock import hours_ago
+    from news_api.platform.db import session_scope
+    from news_api.sources.infrastructure.repo import list_fetchable
+
+    summary = "The regulator published the received headline. The rule takes effect in January."
+    seen: list[str] = []
+
+    async def fake_allowance(self, **_kwargs):
+        return 30
+
+    async def fake_summarize(self, **kwargs):
+        seen.append(kwargs["title"])
+        return summary
+
+    async def fake_brief(self, **_kwargs):
+        return None
+
+    async def fake_picks(self, **_kwargs):
+        return None, []
+
+    monkeypatch.setattr(ingest_module.AIClient, "available", _fake_available)
+    monkeypatch.setattr(ingest_module.AIClient, "allowance", fake_allowance)
+    monkeypatch.setattr(ingest_module.AIClient, "summarize", fake_summarize)
+    monkeypatch.setattr(ingest_module.AIClient, "desk_brief", fake_brief)
+    monkeypatch.setattr(ingest_module.AIClient, "pick_featured", fake_picks)
+
+    for industry in ("legal", "financial"):
+        channel = await get_channel(industry, enabled_only=False)
+        assert channel
+        sources = await list_fetchable(language="en", industry_id=channel.id)
+        assert sources, industry
+        source = sources[0]
+        keyword = ""
+        for topic in await list_topics(channel.id):
+            words = topic.keywords_for("en")
+            if words:
+                keyword = words[0]
+                break
+        assert keyword, industry
+        excerpt = f"A note about {keyword} for professional readers."
+        url = canonicalize_url(f"https://example.com/{source.id}/story")
+        assert url
+        article_id, _inserted = await upsert_article(
+            Candidate(
+                industry_id=channel.id,
+                source_id=source.id,
+                source_name=source.name,
+                source_trust=source.trust,
+                title="Received title",
+                url=url,
+                canonical_url=url,
+                excerpt=excerpt,
+                publisher=source.name,
+                language="en",
+                published_at=hours_ago(2),
+                article_id=article_uuid(source.id, url, "Received title"),
+                score=1.0,
+            )
+        )
+        async with session_scope() as session:
+            await session.execute(
+                text(
+                    "UPDATE articles SET partner_updated_at = now() " "WHERE id = CAST(:id AS uuid)"
+                ),
+                {"id": article_id},
+            )
+
+        async def only_this_source(held=source, **_kwargs):
+            return [held]
+
+        monkeypatch.setattr(ingest_module, "fetch_source", _title_feed(source.id, excerpt))
+        monkeypatch.setattr(ingest_module, "list_fetchable", only_this_source)
+        seen.clear()
+        run_id = await create_run(None, trigger="manual", status="queued")
+        result = await ingest_module.run_ingest(industry, trigger="manual", run_id=run_id)
+        assert result["status"] == "ok"
+        assert "Received title" in seen
+        assert "Feed replaced the headline" not in seen
+
+        detail = await client.get(f"/v1/news/{article_id}?industry={industry}&locale=en")
+        assert detail.status_code == 200
+        body = detail.json()["data"]
+        assert body["title"] == "Received title"
+        assert body["summary"] == summary

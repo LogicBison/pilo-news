@@ -310,8 +310,14 @@ async def run_ingest(
                     # of the whole candidate pool at two requests per item.
                     if ai_available and attempted < summary_budget and not ai.stop_reason:
                         attempted += 1
+                        # Readers see the stored title. A partner title survives
+                        # the upsert above, so the summary has to follow that
+                        # title rather than a newer feed headline.
+                        shown_title = candidate.title
+                        if state and state.get("title"):
+                            shown_title = str(state["title"])
                         summary = await ai.summarize(
-                            title=candidate.title,
+                            title=shown_title,
                             excerpt=candidate.excerpt,
                             language=language,
                         )

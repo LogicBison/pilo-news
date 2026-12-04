@@ -50,7 +50,7 @@
   },
   "article": {
     "published": "Publicado",
-    "by": "Por",
+    "by": "Artículo original de: {name}",
     "topics": "Temas",
     "excerptLabel": "Del medio original",
     "readAtPublisher": "Leer la historia completa en el medio original",

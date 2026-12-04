@@ -86,7 +86,9 @@ export default async function ArticlePage({ params }: Params) {
         </Link>
         <header className="mt-4">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--sn-muted)]">
-            <span>{article.publisher}</span>
+            {article.publisher ? (
+              <span>{t(resolved, "article.by", { name: article.publisher })}</span>
+            ) : null}
             {article.paywalled ? (
               <span className="sn-chip">{t(resolved, "article.paywalled")}</span>
             ) : null}

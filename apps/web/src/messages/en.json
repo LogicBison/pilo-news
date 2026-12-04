@@ -50,7 +50,7 @@
   },
   "article": {
     "published": "Published",
-    "by": "By",
+    "by": "Original article by: {name}",
     "topics": "Topics",
     "excerptLabel": "From the publisher",
     "readAtPublisher": "Read the full story at the publisher",

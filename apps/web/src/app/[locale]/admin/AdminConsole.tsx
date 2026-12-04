@@ -2006,7 +2006,11 @@ export function AdminConsole({
                           <td className="max-w-md p-2">
                             {article.title}
                             <br />
-                            <span className="text-xs text-[var(--sn-muted)]">{article.publisher}</span>
+                            {article.publisher ? (
+                              <span className="text-xs text-[var(--sn-muted)]">
+                                {t(locale, "article.by", { name: article.publisher })}
+                              </span>
+                            ) : null}
                           </td>
                           <td className="p-2">{article.language}</td>
                           <td className="p-2">{article.status}</td>

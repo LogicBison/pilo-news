@@ -492,9 +492,9 @@ Needs `articles:write`. This is the only write, and the body is only ever these 
 }
 ```
 
-The server forbids unknown fields, so sending `title` or `content` is a 422. Article brief never
+The server forbids unknown fields. `title` and `content` are accepted. Article brief never
 writes `content` — the page text stays on this computer and is not pushed back. It never writes
-`title`.
+`title`. The title on every channel stays the one already stored. A summary write does not replace it.
 
 Constraints on the server: `summary` at most 4,000 characters, non-empty, no NUL byte;
 `summary_language` exactly `en` or `es`; `expected_revision` at least 1; and at least one of `title`,

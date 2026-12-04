@@ -2,12 +2,12 @@
 
 ## Session status
 
-**Closed:** 2026-12-03 - shipped the Next 16.4.6 web upgrade with the channel-list notes. No ticket ref.
-**Updated:** 2026-12-03
+**Closed:** 2026-12-04 - a received title stays beside the AI summary, and bylines name the original author. No ticket ref.
+**Updated:** 2026-12-04
 
-**Repository state:** whole tree committed and pushed. Web is Next 16.4.6 locally; production still needs a deploy. No task registry, no `.work/active-ref`.
+**Repository state:** whole tree committed and pushed this close. No task registry, no `.work/active-ref`. Production still needs a deploy. Web is Next 16.4.6 locally.
 
-**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit to production, then discover the three Spanish feeds. Repin Next on 2026-12-15.
+**Recommended pick-up:** `.work/plans/NEXT.md` — discover the three Spanish feeds, then deploy. Repin Next on 2026-12-15.
 
 **This cycle (2026-12-03)**
 - Twelve channels, from `docs/channel-inventory.md`.
@@ -82,6 +82,19 @@ The mocked API smoke check in the dev Compose service returned detail `200`, def
 **Recommended pick-up:** `.work/plans/NEXT.md` — spec the partner article API. The production deploy of the fail-closed switch is still open. Local checkouts of the six rewritten repositories must be reset onto the new history, not merged.
 
 ## Latest action (@ai-director)
+**Date:** 2026-12-04
+**Request:** "verify a received title is the displayed title beside the AI summary on every channel"
+**Classified bucket:** code-verify
+**Routing confidence:** med
+**Executed:**
+1. Read-only trace, then a fix. Public, partner, and admin reads already return `articles.title` beside `articles.summary`. Summarizing never wrote the title. The gap: after a partner title was kept, the summary call still used the new feed headline (`ingest.py`).
+2. The summary call now uses the stored title. Contract covered on legal and financial. Guides corrected: a title PATCH is accepted, and a summary write does not replace the displayed title.
+3. Reader-facing bylines now use `article.by`: English "Original article by: {name}", Spanish "Artículo original de: {name}". Article page, story cards, hero, and the admin article list. Checked in the browser on the legal desk, English and Spanish.
+**User correction:** none. Operator added: after the changes, check `.work/docs/guides`.
+**Blockers:** none for this rule. No ticket ref.
+**Next recommended:** `.work/plans/NEXT.md` — Spanish feed discovery, then deploy.
+
+## Earlier action (@ai-director)
 **Date:** 2026-12-02
 **Request:** "the client now gets API key is invalid; locate the leak and verify heraldfox fetches and serves articles"
 **Classified bucket:** debug
@@ -442,6 +455,7 @@ Not verified: production HTTPS after the duplicate-directive fix (`nginx -t`, re
 
 | Date | Session | Artifacts |
 |------|---------|-----------|
+| 2026-12-04 | **Received title and original-author byline** | `ingest.py` summarizes the stored title after a partner title is kept. Public and admin bylines use `article.by` (English "Original article by:", Spanish "Artículo original de:"). api `pytest -q` 370 passed, ruff, format, mypy clean. Web catalogs 646 keys, `tsc` clean. Browser check on the legal desk, English and Spanish. No ticket ref. Not deployed. |
 | 2026-11-30 | **Source-text queue and false paywall** | migrations `026`/`027`, `source_text.py`, partner queue, feed text kept, noise match is a whole class token (`html`/`body` never skipped). Suardíaz re-fetch: 3628 characters, no failure. api **359 passed**. Owner waived touch-scope and blast-radius. MOD-06 not written. No ticket ref. Not deployed. |
 | 2026-11-30 | **Login wall labeled** | `text_extract.py` (`publisher login wall`), `page_fetcher.py`, public `paywalled` on the article card, HeraldFox "Paywalled" / "De pago" by the title. SPEC amendment 02 (R21, R22). Owner: no ticket ref. Not deployed. |
 | 2026-11-29 | **Partner article API routed, not specced. Co-author lines stripped elsewhere** | No code in this repo. Feeds are plain HTTP; the model key is only for summaries, desk briefs, picks, and offer drafts. Intake not run. Force-pushed rewritten history on `tools-teleprompt`, `system-billing`, `CODEIVA`, `pilo.ai.logicbison`, `tools-transcript`, `pilo.ai.ui.logicbison`. Repo search for `cursoragent@cursor.com` is 0 on each. Account search still listed 34 old SHAs, including `395c72a`, which has diverged from the new `pilo.ai.logicbison` main `cd4abcb`. |

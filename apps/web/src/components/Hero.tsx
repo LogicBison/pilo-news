@@ -36,7 +36,9 @@ export async function Hero({
           <span className="sn-chip">
             <time dateTime={lead.published_at}>{formatDate(lead.published_at, locale)}</time>
           </span>
-          <span className="sn-chip">{lead.publisher}</span>
+          {lead.publisher ? (
+            <span className="sn-chip">{t(locale, "article.by", { name: lead.publisher })}</span>
+          ) : null}
         </div>
         <h1
           id="hero-heading"
@@ -72,7 +74,11 @@ export async function Hero({
                   <p className="text-sm font-semibold leading-snug text-[var(--sn-text)]">
                     {item.title}
                   </p>
-                  <p className="mt-1 text-xs text-[var(--sn-muted)]">{item.publisher}</p>
+                  {item.publisher ? (
+                    <p className="mt-1 text-xs text-[var(--sn-muted)]">
+                      {t(locale, "article.by", { name: item.publisher })}
+                    </p>
+                  ) : null}
                 </Link>
               </li>
             ))}

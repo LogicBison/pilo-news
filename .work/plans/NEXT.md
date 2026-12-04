@@ -1,12 +1,24 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-12-03 (channel list and Spanish feed shortlist)
+**Updated:** 2026-12-04 (received title stays with the AI summary)
 
 ---
 
 ## Recommended next
 
 **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+
+**Done 2026-12-04:** a received title stays the title shown beside the AI summary on every channel. The summary call uses the stored title, including a partner title that a later feed must not replace. Bylines prefix the original author on the article page, cards, the hero, and the admin list.
+
+## Received-title review (MOD-06)
+
+- AI-assisted: yes.
+- Boundaries crossed: 1 (articles ingest). Publishing already read the stored title.
+- New cross-boundary dependencies: none.
+- Test isolation: `tests/integration/test_ingest.py::test_summary_keeps_the_received_title_on_every_channel`.
+- Human architectural review: optional. One argument to the existing summary call.
+- Blast radius: a wrong title string changes the summary text, not which column is displayed.
+- Recommendation: `merge_ok` after the API check passes.
 
 **Done 2026-12-03:** Next 16.4.6 web upgrade committed with the whole tree. Deploy it, then repin on 2026-12-15 ([plan and results](proposals/20261202-next16-upgrade.md)).
 

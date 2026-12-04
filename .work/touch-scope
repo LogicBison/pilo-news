@@ -1,28 +1,24 @@
 {
   "ref": "SYSNEWS",
-  "updated": "2026-12-02",
-  "goal": "Implement the Next 16 upgrade.",
+  "updated": "2026-12-04",
+  "goal": "Keep a received title as the displayed title beside the AI summary on every channel.",
   "allowed_paths": [
     ".work/context/HANDOFF.md",
+    ".work/docs/guides/20261201-external-summarizer-integration.md",
+    ".work/docs/guides/20261202-integration-from-local-ai-client.md",
     ".work/plans/NEXT.md",
-    ".work/plans/proposals/20261202-next16-upgrade.md",
     ".work/touch-scope",
-    "apps/web/.eslintrc.json",
-    "apps/web/eslint.config.mjs",
-    "apps/web/next-env.d.ts",
-    "apps/web/package.json",
-    "apps/web/pnpm-lock.yaml",
+    "apps/api/src/news_api/articles/application/ingest.py",
+    "apps/api/tests/integration/test_ingest.py",
+    "apps/web/src/app/[locale]/[industry]/article/[id]/page.tsx",
     "apps/web/src/app/[locale]/admin/AdminConsole.tsx",
-    "apps/web/src/app/layout.tsx",
-    "apps/web/src/components/LocaleSwitch.tsx",
-    "apps/web/src/lib/hosts.ts",
-    "apps/web/src/middleware.ts",
-    "apps/web/src/proxy.ts",
-    "apps/web/tsconfig.json",
-    "docs/customization.md"
+    "apps/web/src/components/Hero.tsx",
+    "apps/web/src/components/StoryCard.tsx",
+    "apps/web/src/messages/en.json",
+    "apps/web/src/messages/es.json"
   ],
   "allowed_patterns": [],
   "notes": [
-    "Owner approved all, including protected web files, 2026-12-02. No commit without a new request."
+    "No ticket ref. Session goal 2026-12-04."
   ]
 }
