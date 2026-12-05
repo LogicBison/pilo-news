@@ -1,12 +1,14 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-12-04 (received title stays with the AI summary)
+**Updated:** 2026-12-04 (single-source fetch committed and pushed)
 
 ---
 
 ## Recommended next
 
-**Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+**Deploy this commit to prd** (owner runs production): `git pull` + `./bin/start.sh --env prd up`, then confirm the Spanish cybersecurity desk serves stories. After that, **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+
+**Done 2026-12-04:** verified and repaired the uncommitted Spanish cybersecurity + single-source fetch work: api 374 passed, ruff/format/mypy clean; web lint/tsc clean, 649 keys EN=ES; admin e2e refresh passed. Whole tree committed and pushed this close. Dev stack stopped afterwards on owner instruction.
 
 **Done 2026-12-04:** a received title stays the title shown beside the AI summary on every channel. The summary call uses the stored title, including a partner title that a later feed must not replace. Bylines prefix the original author on the article page, cards, the hero, and the admin list.
 
@@ -19,6 +21,26 @@
 - Human architectural review: optional. One argument to the existing summary call.
 - Blast radius: a wrong title string changes the summary text, not which column is displayed.
 - Recommendation: `merge_ok` after the API check passes.
+
+## Spanish cybersecurity and single-source fetch review (MOD-06)
+
+### AI change risk summary
+
+- AI-assisted: yes.
+- Boundaries crossed: 2 context edges exercised (editorial→articles, editorial→sources), both pre-existing; measured from the diff.
+- New cross-boundary dependencies: none at context level. `refresh.py` now imports the sources repo, the same import `editorial/http/sources.py` already uses. DIRECTORY_MAP §4 prefers ports; editorial's repo imports are pre-existing drift, unchanged here.
+- Test isolation: `tests/contract/test_admin.py::test_refresh_can_target_one_source`, `test_refresh_refuses_invalid_single_source_requests`, `test_force_fetch_targets_one_source_and_refuses_disabled`. The ingest filter itself has no isolated regression yet (pending scope approval).
+- Human architectural review: optional. One optional parameter through the existing queue; no schema change.
+- Blast radius: a wrong filter fetches the whole channel instead of one source (extra publisher traffic, no data loss). A wrong guard enqueues a run for an unfetchable source; the worker fails it as `source_not_fetchable`. UI regressions stay in the admin refresh and sources tabs.
+
+### Recommendation
+
+`merge_with_conditions` — the code gates pass; two doc/test gaps await scope approval.
+
+### Conditions if merge_with_conditions
+
+- Add the ingest single-source regression to `tests/integration/test_ingest.py` (outside declared touch-scope).
+- Amend editorial-console SPEC R9 and the `docs/api/openapi.v1.json` RefreshRequest snapshot for `source_id` (outside declared touch-scope).
 
 **Done 2026-12-03:** Next 16.4.6 web upgrade committed with the whole tree. Deploy it, then repin on 2026-12-15 ([plan and results](proposals/20261202-next16-upgrade.md)).
 

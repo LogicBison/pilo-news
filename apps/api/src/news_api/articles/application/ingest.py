@@ -129,6 +129,7 @@ async def run_ingest(
     trigger: str = "manual",
     run_id: str | None = None,
     full_reset: bool = False,
+    source_id: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     rules = scoring_config()
@@ -176,6 +177,17 @@ async def run_ingest(
 
             topics = await list_topics(channel.id)
             sources = await list_fetchable(industry_id=channel.id)
+            if source_id:
+                sources = [source for source in sources if source.id == source_id]
+                stats["source_id"] = source_id
+                if not sources:
+                    await update_run(
+                        run_id,
+                        status="failed",
+                        stats={**stats, "error": "source_not_fetchable"},
+                        finished=True,
+                    )
+                    return stats
             semaphore = asyncio.Semaphore(6)
 
             async def _one(source: Any) -> Any:
@@ -238,7 +250,8 @@ async def run_ingest(
                 stats["items_fetched"] += len(outcome.items)
                 candidates.extend(_feed_candidates(source, outcome, channel.id, topics))
 
-            candidates.extend(_seed_candidates(industry_slug, channel.id, topics))
+            if not source_id:
+                candidates.extend(_seed_candidates(industry_slug, channel.id, topics))
 
             pools: dict[str, list[Candidate]] = {}
             for candidate in candidates:

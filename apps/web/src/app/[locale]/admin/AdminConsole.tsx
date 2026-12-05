@@ -467,6 +467,14 @@ export function AdminConsole({
   const [confirming, setConfirming] = useState<string | null>(null);
 
   const [refreshIndustry, setRefreshIndustry] = useState("all");
+  const [refreshSource, setRefreshSource] = useState("");
+  // Keyed by industry: a slow response for the previous channel must not
+  // populate the selector for the current one.
+  const [sourceList, setSourceList] = useState<{ industry: string; sources: Source[] }>({
+    industry: "",
+    sources: [],
+  });
+  const refreshSources = sourceList.industry === refreshIndustry ? sourceList.sources : [];
   const [fullReset, setFullReset] = useState(false);
   const [confirmation, setConfirmation] = useState("");
 
@@ -489,6 +497,8 @@ export function AdminConsole({
     setNewKey("");
     setFullReset(false);
     setConfirmation("");
+    setRefreshSource("");
+    setSourceList({ industry: "", sources: [] });
     setIndustries([]);
     setSources([]);
     setTopics([]);
@@ -554,6 +564,20 @@ export function AdminConsole({
       cancelled = true;
     };
   }, [operator, expire, locale]);
+
+  useEffect(() => {
+    if (!operator || refreshIndustry === "all") return;
+    let cancelled = false;
+    void apiRequest<{ data: Source[] }>(
+      `/api/proxy/v1/admin/sources?industry=${encodeURIComponent(refreshIndustry)}`,
+    ).then((result) => {
+      if (cancelled || !result.ok) return;
+      setSourceList({ industry: refreshIndustry, sources: result.data?.data ?? [] });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [operator, refreshIndustry]);
 
   const load = useCallback(
     async (activeTab: Tab, activeIndustry: string) => {
@@ -968,6 +992,7 @@ export function AdminConsole({
     event.preventDefault();
     const ok = await mutate("refresh", "/api/proxy/v1/admin/refresh", "POST", {
       industry: refreshIndustry,
+      source_id: refreshIndustry !== "all" && refreshSource ? refreshSource : null,
       force: true,
       full_reset: fullReset,
       confirmation: fullReset ? confirmation : null,
@@ -1880,6 +1905,26 @@ export function AdminConsole({
                             type="button"
                             onClick={() =>
                               void mutate(
+                                `source:fetch:${source.id}`,
+                                `/api/proxy/v1/admin/sources/${source.id}/force-fetch`,
+                                "POST",
+                              )
+                            }
+                            disabled={
+                              busy === `source:fetch:${source.id}` ||
+                              !source.enabled ||
+                              source.status !== "active"
+                            }
+                            className={[QUIET_BUTTON, "mr-2"].join(" ")}
+                          >
+                            {busy === `source:fetch:${source.id}`
+                              ? t(locale, "admin.saving")
+                              : t(locale, "admin.fetchNow")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void mutate(
                                 `source:toggle:${source.id}`,
                                 `/api/proxy/v1/admin/sources/${source.id}`,
                                 "PATCH",
@@ -2233,12 +2278,33 @@ export function AdminConsole({
                 name="refresh_industry"
                 label={t(locale, "admin.industry")}
                 value={refreshIndustry}
-                onChange={(event) => setRefreshIndustry(event.target.value)}
+                onChange={(event) => {
+                  setRefreshIndustry(event.target.value);
+                  setRefreshSource("");
+                }}
               >
                 <option value="all">{t(locale, "admin.total")}</option>
                 {industries.map((item) => (
                   <option key={item.slug} value={item.slug}>
                     {item.slug}
+                  </option>
+                ))}
+              </SelectField>
+              <SelectField
+                name="refresh_source"
+                label={t(locale, "admin.fetchSource")}
+                value={refreshSource}
+                disabled={refreshIndustry === "all"}
+                onChange={(event) => {
+                  setRefreshSource(event.target.value);
+                  // The API refuses a single-source fetch with full_reset.
+                  if (event.target.value) setFullReset(false);
+                }}
+              >
+                <option value="">{t(locale, "admin.allSources")}</option>
+                {refreshSources.map((source) => (
+                  <option key={source.id} value={source.id}>
+                    {source.name}
                   </option>
                 ))}
               </SelectField>
@@ -2255,6 +2321,7 @@ export function AdminConsole({
                   type="checkbox"
                   name="full_reset"
                   checked={fullReset}
+                  disabled={refreshSource !== ""}
                   onChange={(event) => setFullReset(event.target.checked)}
                   className="h-4 w-4"
                 />

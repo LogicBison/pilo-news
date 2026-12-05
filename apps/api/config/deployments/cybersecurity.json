@@ -317,6 +317,36 @@
           "terms_url": null
         },
         {
+          "name": "Elhacker.net",
+          "feed_url": "https://blog.elhacker.net/feeds/posts/default?alt=rss",
+          "language": "es",
+          "trust": 0.8,
+          "enabled": true,
+          "allow_http": false,
+          "poll_interval_min": 720,
+          "terms_url": null
+        },
+        {
+          "name": "Security Artwork",
+          "feed_url": "https://www.securityartwork.es/feed/",
+          "language": "es",
+          "trust": 0.8,
+          "enabled": true,
+          "allow_http": false,
+          "poll_interval_min": 720,
+          "terms_url": null
+        },
+        {
+          "name": "Kaspersky",
+          "feed_url": "https://www.kaspersky.es/blog/feed/",
+          "language": "es",
+          "trust": 0.8,
+          "enabled": true,
+          "allow_http": false,
+          "poll_interval_min": 720,
+          "terms_url": null
+        },
+        {
           "name": "BleepingComputer",
           "feed_url": "https://www.bleepingcomputer.com/feed/",
           "language": "en",

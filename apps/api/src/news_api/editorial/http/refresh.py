@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
@@ -19,12 +20,14 @@ from news_api.platform.cache import get_json, lock_holder, set_json
 from news_api.platform.db import fetch_all
 from news_api.platform.errors import NotFound, RefreshInProgress, ValidationProblem
 from news_api.platform.metrics import REFRESH_MANUAL
+from news_api.sources.infrastructure import repo as sources_repo
 
 router = APIRouter(prefix="/v1/admin/refresh", tags=["admin"])
 
 
 class RefreshRequest(BaseModel):
     industry: str = Field(default="all", min_length=2, max_length=40)
+    source_id: str | None = Field(default=None, max_length=40)
     force: bool = True
     full_reset: bool = False
     confirmation: str | None = Field(default=None, max_length=40)
@@ -52,8 +55,28 @@ async def trigger_refresh(payload: RefreshRequest, request: Request) -> Any:
             return cached
     if payload.full_reset and payload.confirmation != "RESET":
         raise ValidationProblem("full_reset requires confirmation: 'RESET'.")
+    if payload.source_id and payload.full_reset:
+        raise ValidationProblem("A single source fetch cannot reset the channel.")
+    if payload.source_id and payload.industry == "all":
+        raise ValidationProblem("Pick a channel to fetch one source.")
 
-    if payload.industry == "all":
+    source_id = None
+    if payload.source_id:
+        try:
+            uuid.UUID(payload.source_id)
+        except ValueError as exc:
+            raise ValidationProblem("source_id must be a UUID.") from exc
+        source = await sources_repo.get_source(payload.source_id)
+        if not source:
+            raise NotFound("Source not found.")
+        if not source.enabled or source.status != "active":
+            raise ValidationProblem("That source is not fetchable.")
+        source_channel = await channels_repo.get_channel_by_id(source.industry_id)
+        if not source_channel or source_channel.slug != payload.industry:
+            raise ValidationProblem("That source is not on this channel.")
+        source_id = source.id
+        channels = [source_channel]
+    elif payload.industry == "all":
         channels = await channels_repo.list_channels(enabled_only=True)
     else:
         channel = await channels_repo.get_channel(payload.industry, enabled_only=True)
@@ -81,6 +104,7 @@ async def trigger_refresh(payload: RefreshRequest, request: Request) -> Any:
             industry=channel.slug,
             trigger=trigger,
             full_reset=payload.full_reset,
+            source_id=source_id,
         )
         REFRESH_MANUAL.labels(industry=channel.slug).inc()
         await record_audit(
@@ -92,6 +116,7 @@ async def trigger_refresh(payload: RefreshRequest, request: Request) -> Any:
                 "industry": channel.slug,
                 "trigger": trigger,
                 "full_reset": payload.full_reset,
+                "source_id": source_id,
             },
         )
         runs.append({"run_id": run_id, "industry": channel.slug, "status": "queued"})

@@ -2,13 +2,20 @@
 
 ## Session status
 
-**Open:** 2026-12-04 - goal: cybersecurity channel has no Spanish articles; find the reason and remediate
+**Closed:** 2026-12-04 - verified and repaired the Spanish cybersecurity + single-source fetch work; whole tree committed and pushed. No ticket ref. Production still empty.
 **Updated:** 2026-12-04
+
+**Open follow-ups (2026-12-04, awaiting owner approval):** ingest single-source regression test (`tests/integration/test_ingest.py`), SPEC R9 + OpenAPI snapshot alignment for `source_id`, and the pre-existing partner-key e2e failure (fix the assertion at `apps/web/e2e/admin.spec.ts:209` or revoke stale dev keys). All three sit outside the declared touch-scope.
 **Owner decision (2026-12-04):** keep the byline. "Original article by" / "Artículo original de" stays on `articles.publisher`. No copy change.
 
-**Repository state:** whole tree committed and pushed this close. No task registry, no `.work/active-ref`. Production still needs a deploy. Web is Next 16.4.6 locally.
+**Spanish cybersecurity (2026-12-05)**
+- Empty desk cause: Una al Día last post 2026-10-23, past the 30-day window.
+- Enabled, grade A: Segu-Info, Elhacker.net, Kaspersky, Security Artwork. Security Artwork kept 0 stories. Left unenabled: WeLiveSecurity, MuySeguridad, Hackplayers, Noticias Seguridad, Cybersecurity News. INCIBE still times out at the 12s limit.
+- Admin Refresh: pick a channel, then all sources or one. Sources tab: Fetch now on that row. Dev proof: Kaspersky run `6490a8eb` polled 1 feed, status ok.
 
-**Recommended pick-up:** `.work/plans/NEXT.md` — discover the three Spanish feeds, then deploy. Repin Next on 2026-12-15.
+**Repository state:** whole tree committed and pushed this close. No task registry, no `.work/active-ref`. Production still needs a deploy. Dev stack stopped on owner instruction; do not run it without a new request. Web is Next 16.4.6 locally.
+
+**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit, then discover the three Spanish feeds. Repin Next on 2026-12-15.
 
 **This cycle (2026-12-03)**
 - Twelve channels, from `docs/channel-inventory.md`.
@@ -83,6 +90,19 @@ The mocked API smoke check in the dev Compose service returned detail `200`, def
 **Recommended pick-up:** `.work/plans/NEXT.md` — spec the partner article API. The production deploy of the fail-closed switch is still open. Local checkouts of the six rewritten repositories must be reset onto the new history, not merged.
 
 ## Latest action (@ai-director)
+**Date:** 2026-12-04
+**Request:** "verify uncomitted changes - fix any issues, gaps, errors, smells."
+**Classified bucket:** code-verify → code-repair
+**Routing confidence:** high
+**Executed:**
+1. @code-verify uncommitted → fail: eslint `set-state-in-effect` in the new refresh-sources effect; ruff format violation in `test_digital_topics_profile.py`; no MOD-06 output; refresh form could submit source + full_reset; Fetch now ignored source status; new guard branches untested.
+2. @code-repair repair - from uncommitted → keyed source-list state (fixes the lint error and a stale-list race on channel switch); picking a source clears and disables full reset; Fetch now disabled unless the source is active; two contract tests added and the source pick made explicit; profile test formatted; MOD-06 recorded in NEXT.md.
+3. Re-gates: api ruff/format/mypy clean, `pytest -q` 374 passed; web eslint/tsc clean, 649 keys EN=ES, 6 themes; admin e2e 7 passed + 1 flaky retry, the refresh test passed. The partner-key e2e fails on accumulated dev keys (pre-existing, untouched by this diff; DB confirmation not run — stack stopped).
+**User correction:** "stop the stack, don't run the stack" — dev compose stopped (volumes kept); remaining work done without containers.
+**Blockers:** scope approval pending: ingest single-source regression (`tests/integration/test_ingest.py`), SPEC R9 amendment + OpenAPI snapshot (`docs/api/openapi.v1.json`); pre-existing partner-key e2e failure needs a test fix or dev-key cleanup.
+**Next recommended:** owner approves the scope expansion, then finish the ingest regression and doc alignment
+
+## Earlier action (@ai-director)
 **Date:** 2026-12-04
 **Request:** "verify a received title is the displayed title beside the AI summary on every channel"
 **Classified bucket:** code-verify

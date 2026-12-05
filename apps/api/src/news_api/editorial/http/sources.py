@@ -197,13 +197,15 @@ async def force_fetch(source_id: str, request: Request) -> Any:
     source = await sources_repo.get_source(source_id)
     if not source:
         raise NotFound("Source not found.")
+    if not source.enabled or source.status != "active":
+        raise ValidationProblem("That source is not fetchable.")
     channel = await channels_repo.get_channel_by_id(source.industry_id)
     if not channel:
         raise NotFound("Source channel not found.")
     run_id = await create_run(
         channel.id, trigger="manual", requested_by=request.state.operator["email"]
     )
-    await enqueue(run_id=run_id, industry=channel.slug, trigger="manual")
+    await enqueue(run_id=run_id, industry=channel.slug, trigger="manual", source_id=source.id)
     await record_audit(
         actor=request.state.operator["email"],
         action="source.force_fetch",

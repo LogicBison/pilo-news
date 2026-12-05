@@ -23,9 +23,7 @@ def test_profile_keeps_an_enabled_spanish_feed() -> None:
     profile = json.loads(PROFILE.read_text())
     channel = next(i for i in profile["industries"] if i["slug"] == "cybersecurity")
     spanish = [
-        source
-        for source in channel["sources"]
-        if source["language"] == "es" and source["enabled"]
+        source for source in channel["sources"] if source["language"] == "es" and source["enabled"]
     ]
     assert spanish
     assert any("segu-info.com.ar" in source["feed_url"] for source in spanish)

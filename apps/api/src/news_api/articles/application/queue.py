@@ -79,7 +79,14 @@ async def ensure_group() -> None:
             raise
 
 
-async def enqueue(*, run_id: str, industry: str, trigger: str, full_reset: bool = False) -> str:
+async def enqueue(
+    *,
+    run_id: str,
+    industry: str,
+    trigger: str,
+    full_reset: bool = False,
+    source_id: str | None = None,
+) -> str:
     client = await get_redis()
     return str(
         await client.xadd(
@@ -89,6 +96,7 @@ async def enqueue(*, run_id: str, industry: str, trigger: str, full_reset: bool 
                 "industry": industry,
                 "trigger": trigger,
                 "full_reset": "1" if full_reset else "0",
+                "source_id": source_id or "",
                 "attempts": "0",
             },
         )
@@ -307,6 +315,7 @@ async def process_job(job_id: str, fields: dict[str, str]) -> None:
             trigger=fields.get("trigger", "manual"),
             run_id=fields["run_id"],
             full_reset=fields.get("full_reset") == "1",
+            source_id=fields.get("source_id") or None,
         )
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"

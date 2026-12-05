@@ -179,6 +179,96 @@ async def test_refresh_trigger_and_status(client, admin_client) -> None:
 
 
 @pytest.mark.asyncio
+async def test_refresh_can_target_one_source(admin_client) -> None:
+    from news_api.articles.application.queue import STREAM
+    from news_api.platform.cache import get_redis
+
+    listed = await admin_client.get("/v1/admin/sources?industry=legal")
+    assert listed.status_code == 200
+    source_id = next(
+        s["id"] for s in listed.json()["data"] if s["enabled"] and s["status"] == "active"
+    )
+
+    refused = await admin_client.post(
+        "/v1/admin/refresh", json={"industry": "all", "source_id": source_id}
+    )
+    assert refused.status_code == 422
+
+    response = await admin_client.post(
+        "/v1/admin/refresh", json={"industry": "legal", "source_id": source_id}
+    )
+    assert response.status_code == 202
+    entries = await (await get_redis()).xrevrange(STREAM, count=1)
+    assert entries[0][1]["source_id"] == source_id
+
+
+@pytest.mark.asyncio
+async def test_refresh_refuses_invalid_single_source_requests(admin_client) -> None:
+    listed = await admin_client.get("/v1/admin/sources?industry=legal")
+    source_id = next(
+        s["id"] for s in listed.json()["data"] if s["enabled"] and s["status"] == "active"
+    )
+
+    reset = await admin_client.post(
+        "/v1/admin/refresh",
+        json={
+            "industry": "legal",
+            "source_id": source_id,
+            "full_reset": True,
+            "confirmation": "RESET",
+        },
+    )
+    assert reset.status_code == 422
+
+    malformed = await admin_client.post(
+        "/v1/admin/refresh", json={"industry": "legal", "source_id": "not-a-uuid"}
+    )
+    assert malformed.status_code == 422
+
+    unknown = await admin_client.post(
+        "/v1/admin/refresh",
+        json={"industry": "legal", "source_id": "00000000-0000-0000-0000-000000000000"},
+    )
+    assert unknown.status_code == 404
+
+    other = await admin_client.get("/v1/admin/sources?industry=financial")
+    wrong_channel = await admin_client.post(
+        "/v1/admin/refresh",
+        json={"industry": "legal", "source_id": other.json()["data"][0]["id"]},
+    )
+    assert wrong_channel.status_code == 422
+
+    disabled = await admin_client.patch(f"/v1/admin/sources/{source_id}", json={"enabled": False})
+    assert disabled.status_code == 200
+    refused = await admin_client.post(
+        "/v1/admin/refresh", json={"industry": "legal", "source_id": source_id}
+    )
+    assert refused.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_force_fetch_targets_one_source_and_refuses_disabled(admin_client) -> None:
+    from news_api.articles.application.queue import STREAM
+    from news_api.platform.cache import get_redis
+
+    listed = await admin_client.get("/v1/admin/sources?industry=legal")
+    source_id = next(
+        s["id"] for s in listed.json()["data"] if s["enabled"] and s["status"] == "active"
+    )
+
+    fetched = await admin_client.post(f"/v1/admin/sources/{source_id}/force-fetch")
+    assert fetched.status_code == 202
+    assert fetched.json()["status"] == "queued"
+    entries = await (await get_redis()).xrevrange(STREAM, count=1)
+    assert entries[0][1]["source_id"] == source_id
+
+    disabled = await admin_client.patch(f"/v1/admin/sources/{source_id}", json={"enabled": False})
+    assert disabled.status_code == 200
+    refused = await admin_client.post(f"/v1/admin/sources/{source_id}/force-fetch")
+    assert refused.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_lead_admin_flow(client, admin_client) -> None:
     lead = await client.post(
         "/v1/leads",
