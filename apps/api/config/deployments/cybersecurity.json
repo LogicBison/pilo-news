@@ -307,6 +307,16 @@
           "terms_url": null
         },
         {
+          "name": "Segu-Info",
+          "feed_url": "https://blog.segu-info.com.ar/feeds/posts/default?alt=rss",
+          "language": "es",
+          "trust": 0.8,
+          "enabled": true,
+          "allow_http": false,
+          "poll_interval_min": 720,
+          "terms_url": null
+        },
+        {
           "name": "BleepingComputer",
           "feed_url": "https://www.bleepingcomputer.com/feed/",
           "language": "en",

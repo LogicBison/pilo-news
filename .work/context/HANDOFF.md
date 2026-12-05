@@ -2,8 +2,9 @@
 
 ## Session status
 
-**Closed:** 2026-12-04 - a received title stays beside the AI summary, and bylines name the original author. No ticket ref.
+**Open:** 2026-12-04 - goal: cybersecurity channel has no Spanish articles; find the reason and remediate
 **Updated:** 2026-12-04
+**Owner decision (2026-12-04):** keep the byline. "Original article by" / "Artículo original de" stays on `articles.publisher`. No copy change.
 
 **Repository state:** whole tree committed and pushed this close. No task registry, no `.work/active-ref`. Production still needs a deploy. Web is Next 16.4.6 locally.
 

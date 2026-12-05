@@ -1,24 +1,13 @@
 {
-  "ref": "SYSNEWS",
+  "ref": "none",
   "updated": "2026-12-04",
-  "goal": "Keep a received title as the displayed title beside the AI summary on every channel.",
+  "goal": "Give the cybersecurity desk a live Spanish feed so the Spanish channel is not empty.",
   "allowed_paths": [
-    ".work/context/HANDOFF.md",
-    ".work/docs/guides/20261201-external-summarizer-integration.md",
-    ".work/docs/guides/20261202-integration-from-local-ai-client.md",
-    ".work/plans/NEXT.md",
+    "apps/api/config/deployments/cybersecurity.json",
+    "apps/api/tests/unit/test_digital_topics_profile.py",
     ".work/touch-scope",
-    "apps/api/src/news_api/articles/application/ingest.py",
-    "apps/api/tests/integration/test_ingest.py",
-    "apps/web/src/app/[locale]/[industry]/article/[id]/page.tsx",
-    "apps/web/src/app/[locale]/admin/AdminConsole.tsx",
-    "apps/web/src/components/Hero.tsx",
-    "apps/web/src/components/StoryCard.tsx",
-    "apps/web/src/messages/en.json",
-    "apps/web/src/messages/es.json"
+    ".work/context/HANDOFF.md",
+    ".work/plans/NEXT.md"
   ],
-  "allowed_patterns": [],
-  "notes": [
-    "No ticket ref. Session goal 2026-12-04."
-  ]
+  "allowed_patterns": []
 }
