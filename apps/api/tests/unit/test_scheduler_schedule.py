@@ -30,11 +30,26 @@ def make_channel(slug: str, *, interval: int | None = None, auto: bool = True) -
     )
 
 
-class _NoOverrides:
-    """The rotation knobs come from `.env` in these tests, not the admin row."""
-
+class _Overrides:
     async def effective_int(self, _key: str, default: int) -> int:
         return default
+
+
+class _Redis:
+    async def get(self, _key: str) -> None:
+        return None
+
+    async def set(self, _key: str, _value: str, **_: object) -> None:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _no_live_rotation(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_redis() -> _Redis:
+        return _Redis()
+
+    monkeypatch.setattr(queue, "overrides", _Overrides())
+    monkeypatch.setattr(queue, "get_redis", fake_redis)
 
 
 def test_channel_interval_wins_over_the_default() -> None:
@@ -87,13 +102,10 @@ async def test_scheduler_uses_the_channel_override_and_skips_paused_channels(
     monkeypatch.setattr(queue, "active_run", fake_active_run)
     monkeypatch.setattr(queue, "create_run", fake_create_run)
     monkeypatch.setattr(queue, "enqueue", fake_enqueue)
-    monkeypatch.setattr(queue, "overrides", _NoOverrides())
     monkeypatch.setattr(
         queue,
         "get_settings",
-        lambda: SimpleNamespace(
-            refresh_interval_minutes=720, ai_desks_per_tick=2, ai_rotation_minutes=60
-        ),
+        lambda: SimpleNamespace(refresh_interval_minutes=720),
     )
 
     count = await queue.scheduler_tick()
@@ -132,16 +144,60 @@ async def test_scheduler_respects_the_override_window(
     monkeypatch.setattr(queue, "active_run", fake_active_run)
     monkeypatch.setattr(queue, "create_run", fake_create_run)
     monkeypatch.setattr(queue, "enqueue", fake_enqueue)
-    monkeypatch.setattr(queue, "overrides", _NoOverrides())
     monkeypatch.setattr(
         queue,
         "get_settings",
-        lambda: SimpleNamespace(
-            refresh_interval_minutes=720, ai_desks_per_tick=2, ai_rotation_minutes=60
-        ),
+        lambda: SimpleNamespace(refresh_interval_minutes=720),
     )
 
     count = await queue.scheduler_tick()
 
     assert count == 0
     assert created == []
+
+
+@pytest.mark.asyncio
+async def test_a_desk_is_due_exactly_when_its_cadence_has_elapsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The saved fetch frequency is the wait. Nothing is added on top."""
+    custom = make_channel("custom", interval=90)
+    default = make_channel("default")
+    created: list[str] = []
+
+    async def fake_list_channels(*, enabled_only: bool = True) -> list[Channel]:
+        return [custom, default]
+
+    async def fake_last_run(channel_id: str, *, trigger: str) -> dict[str, object]:
+        # One second past the cadence. An exact match can lose the race
+        # between this clock read and the scheduler's.
+        age = (
+            timedelta(minutes=90, seconds=1)
+            if channel_id == "custom"
+            else timedelta(minutes=720, seconds=1)
+        )
+        return {"started_at": utcnow() - age}
+
+    async def fake_active_run(channel_id: str) -> None:
+        return None
+
+    async def fake_create_run(channel_id: str, *, trigger: str, requested_by: str) -> str:
+        created.append(channel_id)
+        return f"run-{channel_id}"
+
+    async def fake_enqueue(**_: object) -> str:
+        return "1-0"
+
+    monkeypatch.setattr(queue, "list_channels", fake_list_channels)
+    monkeypatch.setattr(queue, "last_run", fake_last_run)
+    monkeypatch.setattr(queue, "active_run", fake_active_run)
+    monkeypatch.setattr(queue, "create_run", fake_create_run)
+    monkeypatch.setattr(queue, "enqueue", fake_enqueue)
+    monkeypatch.setattr(
+        queue,
+        "get_settings",
+        lambda: SimpleNamespace(refresh_interval_minutes=720),
+    )
+
+    assert await queue.scheduler_tick() == 2
+    assert created == ["custom", "default"]

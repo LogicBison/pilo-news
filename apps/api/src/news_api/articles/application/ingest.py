@@ -51,6 +51,10 @@ from news_api.sources.infrastructure.repo import (
 
 log = structlog.get_logger(__name__)
 
+# A publisher cool-off longer than this is left for the desk's next fetch.
+# Waiting it out here would hold every other desk past its own frequency.
+_MAX_IN_RUN_COOLOFF_S = 120.0
+
 
 def _seed_candidates(industry_slug: str, industry_id: str, topics: list[Topic]) -> list[Candidate]:
     config = seed_config()
@@ -123,6 +127,32 @@ def _feed_candidates(
     return candidates
 
 
+def source_batches(sources: list[Any]) -> list[list[Any]]:
+    """Group feeds so one batch never calls the same host twice.
+
+    Different hosts are fetched one after another in the same batch. A second
+    feed on a host already in the batch waits for the next batch, after that
+    host's cool-off.
+    """
+    remaining = list(sources)
+    batches: list[list[Any]] = []
+    while remaining:
+        seen: set[str] = set()
+        batch: list[Any] = []
+        later: list[Any] = []
+        for source in remaining:
+            host = (urlsplit(getattr(source, "feed_url", "") or "").hostname or "").lower()
+            if host and host in seen:
+                later.append(source)
+                continue
+            if host:
+                seen.add(host)
+            batch.append(source)
+        batches.append(batch)
+        remaining = later
+    return batches
+
+
 async def run_ingest(
     industry_slug: str,
     *,
@@ -188,41 +218,63 @@ async def run_ingest(
                         finished=True,
                     )
                     return stats
-            semaphore = asyncio.Semaphore(6)
 
             async def _one(source: Any) -> Any:
-                async with semaphore:
+                fetch_started = time.perf_counter()
+                outcome = await fetch_source(source)
+                wait = outcome.retry_after_s
+                if (
+                    outcome.status == "rate_limited"
+                    and wait is not None
+                    and 0 < wait <= _MAX_IN_RUN_COOLOFF_S
+                ):
+                    # The host asked for a short pause. Honour it, then fetch
+                    # this source. A long ban waits for the desk's next run.
+                    await asyncio.sleep(wait)
                     fetch_started = time.perf_counter()
                     outcome = await fetch_source(source)
-                    INGEST_FETCH.labels(source=source.name, status=outcome.status).inc()
-                    reason = BLOCK_REASONS.get(outcome.status)
-                    if reason:
-                        INGEST_FETCH_BLOCKED.labels(reason=reason).inc()
-                    INGEST_FETCH_DURATION.labels(source=source.name).observe(
-                        time.perf_counter() - fetch_started
-                    )
-                    await set_fetch_state(
+                INGEST_FETCH.labels(source=source.name, status=outcome.status).inc()
+                reason = BLOCK_REASONS.get(outcome.status)
+                if reason:
+                    INGEST_FETCH_BLOCKED.labels(reason=reason).inc()
+                INGEST_FETCH_DURATION.labels(source=source.name).observe(
+                    time.perf_counter() - fetch_started
+                )
+                await set_fetch_state(
+                    source.id,
+                    {
+                        "success": outcome.status in ("ok", "http_304"),
+                        "etag": outcome.etag,
+                        "last_modified": outcome.last_modified,
+                        "last_error": outcome.error,
+                        "blocked": outcome.blocked,
+                    },
+                )
+                try:
+                    await record_fetch_stat(
                         source.id,
-                        {
-                            "success": outcome.status in ("ok", "http_304"),
-                            "etag": outcome.etag,
-                            "last_modified": outcome.last_modified,
-                            "last_error": outcome.error,
-                            "blocked": outcome.blocked,
-                        },
+                        status=outcome.status,
+                        items=len(outcome.items),
+                        duration_ms=int((time.perf_counter() - fetch_started) * 1000),
                     )
-                    try:
-                        await record_fetch_stat(
-                            source.id,
-                            status=outcome.status,
-                            items=len(outcome.items),
-                            duration_ms=int((time.perf_counter() - fetch_started) * 1000),
-                        )
-                    except Exception:  # a stat is never worth failing a fetch
-                        log.warning("ingest.stat_failed", source=source.name)
-                    return outcome
+                except Exception:  # a stat is never worth failing a fetch
+                    log.warning("ingest.stat_failed", source=source.name)
+                return outcome
 
-            outcomes = await asyncio.gather(*(_one(source) for source in sources))
+            outcomes: list[Any] = []
+            ordered: list[Any] = []
+            for batch_index, batch in enumerate(source_batches(sources)):
+                if batch_index:
+                    pause = min(
+                        _MAX_IN_RUN_COOLOFF_S,
+                        float(get_settings().fetch_host_floor_s),
+                    )
+                    if pause > 0:
+                        await asyncio.sleep(pause)
+                for source in batch:
+                    ordered.append(source)
+                    outcomes.append(await _one(source))
+            sources = ordered
             stats["feeds_polled"] = len(outcomes)
 
             candidates: list[Candidate] = []

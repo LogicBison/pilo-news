@@ -1,13 +1,12 @@
-"""Desk rotation: which due channel starts now, and how often a rotation may start.
+"""Fetch scheduling.
 
-The spend ceiling lives in the ledger; this decides how the budget is spread.
-A rotation that starved a channel would be a content bug, and one that ignored
-its window would be a cost bug, so both are asserted here.
+A desk is fetched on its own Fetch frequency. When several desks are already
+due, they start in groups, then the next group waits. That pause is never
+longer than the shortest frequency among the desks that are waiting.
 """
 
 from __future__ import annotations
 
-import random
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -39,12 +38,7 @@ def make_channel(slug: str, *, interval: int | None = None, auto: bool = True) -
     )
 
 
-class _NoOverrides:
-    async def effective_int(self, _key: str, default: int) -> int:
-        return default
-
-
-class _FakeRedis:
+class _Redis:
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
 
@@ -55,63 +49,117 @@ class _FakeRedis:
         self.store[key] = value
 
 
-def due_pairs(slugs: list[str], *, weight: float = 1.0) -> list[tuple[Channel, float]]:
-    return [(make_channel(slug), weight) for slug in slugs]
+class _Overrides:
+    async def effective_int(self, _key: str, default: int) -> int:
+        return default
 
 
-def test_every_due_desk_starts_when_there_is_room() -> None:
-    due = due_pairs(["a", "b"])
-    assert [channel.slug for channel in queue.select_desks(due, per_tick=5)] == ["a", "b"]
+@pytest.fixture(autouse=True)
+def _isolated_rotation(monkeypatch: pytest.MonkeyPatch) -> _Redis:
+    client = _Redis()
 
+    async def fake_redis() -> _Redis:
+        return client
 
-def test_a_rotation_starts_no_more_than_the_configured_desks() -> None:
-    due = due_pairs(["a", "b", "c", "d", "e"])
-    for seed in range(50):
-        picked = queue.select_desks(due, per_tick=2, rng=random.Random(seed))
-        assert len(picked) == 2
-        assert len({channel.slug for channel in picked}) == 2
-        assert all(channel.slug in "abcde" for channel in picked)
-
-
-def test_a_zero_allowance_starts_nothing() -> None:
-    assert queue.select_desks(due_pairs(["a", "b"]), per_tick=0) == []
-    assert queue.select_desks([], per_tick=3) == []
-
-
-def test_the_stalest_desk_wins_most_draws() -> None:
-    stale = [(make_channel("stale"), 40.0)] + due_pairs(["b", "c", "d", "e"], weight=0.1)
-    wins = sum(
-        1
-        for seed in range(300)
-        if "stale"
-        in [c.slug for c in queue.select_desks(stale, per_tick=1, rng=random.Random(seed))]
-    )
-    assert wins > 250
-
-
-def test_a_heavy_desk_cannot_take_both_slots_forever() -> None:
-    """Weighted sampling without replacement still lets the others through."""
-    due = [(make_channel("heavy"), 100.0)] + due_pairs(["b", "c", "d"], weight=1.0)
-    picked_second = {
-        queue.select_desks(due, per_tick=2, rng=random.Random(seed))[1].slug for seed in range(200)
-    }
-    assert {"b", "c", "d"} <= picked_second
+    monkeypatch.setattr(queue, "get_redis", fake_redis)
+    monkeypatch.setattr(queue, "overrides", _Overrides())
+    return client
 
 
 @pytest.mark.asyncio
-async def test_a_rotation_window_holds_the_next_desks_back(
+async def test_every_due_desk_is_fetched_on_the_same_tick(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    channels = due_pairs(["a", "b", "c", "d"])
-    fake = _FakeRedis()
-    fake.store[queue.ROTATION_KEY] = str(time.time())
+    channels = [make_channel(slug) for slug in ("a", "b", "c", "d")]
     started: list[str] = []
 
     async def fake_list_channels(*, enabled_only: bool = True) -> list[Channel]:
-        return [channel for channel, _ in channels]
+        assert enabled_only is True
+        return channels
 
     async def fake_last_run(channel_id: str, *, trigger: str) -> dict[str, object]:
+        assert trigger == "schedule"
         return {"started_at": utcnow() - timedelta(hours=48)}
+
+    async def fake_active_run(channel_id: str) -> None:
+        return None
+
+    async def fake_create_run(channel_id: str, *, trigger: str, requested_by: str) -> str:
+        assert trigger == "schedule"
+        assert requested_by == "scheduler"
+        started.append(channel_id)
+        return f"run-{channel_id}"
+
+    async def fake_enqueue(**kwargs: object) -> str:
+        assert kwargs["trigger"] == "schedule"
+        assert kwargs["run_id"] == f"run-{kwargs['industry']}"
+        return "1-0"
+
+    monkeypatch.setattr(queue, "list_channels", fake_list_channels)
+    monkeypatch.setattr(queue, "last_run", fake_last_run)
+    monkeypatch.setattr(queue, "active_run", fake_active_run)
+    monkeypatch.setattr(queue, "create_run", fake_create_run)
+    monkeypatch.setattr(queue, "enqueue", fake_enqueue)
+    monkeypatch.setattr(
+        queue,
+        "get_settings",
+        lambda: SimpleNamespace(refresh_interval_minutes=720),
+    )
+
+    assert await queue.scheduler_tick() == 4
+    assert started == ["a", "b", "c", "d"]
+
+
+@pytest.mark.asyncio
+async def test_a_desk_with_a_run_already_active_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    channels = [make_channel("busy"), make_channel("free")]
+    started: list[str] = []
+
+    async def fake_list_channels(*, enabled_only: bool = True) -> list[Channel]:
+        return channels
+
+    async def fake_last_run(channel_id: str, *, trigger: str) -> None:
+        return None
+
+    async def fake_active_run(channel_id: str) -> dict[str, str] | None:
+        if channel_id == "busy":
+            return {"id": "running"}
+        return None
+
+    async def fake_create_run(channel_id: str, *, trigger: str, requested_by: str) -> str:
+        started.append(channel_id)
+        return f"run-{channel_id}"
+
+    async def fake_enqueue(**_: object) -> str:
+        return "1-0"
+
+    monkeypatch.setattr(queue, "list_channels", fake_list_channels)
+    monkeypatch.setattr(queue, "last_run", fake_last_run)
+    monkeypatch.setattr(queue, "active_run", fake_active_run)
+    monkeypatch.setattr(queue, "create_run", fake_create_run)
+    monkeypatch.setattr(queue, "enqueue", fake_enqueue)
+    monkeypatch.setattr(
+        queue,
+        "get_settings",
+        lambda: SimpleNamespace(refresh_interval_minutes=720),
+    )
+
+    assert await queue.scheduler_tick() == 1
+    assert started == ["free"]
+
+
+@pytest.mark.asyncio
+async def test_a_crowd_of_due_desks_starts_in_groups(
+    monkeypatch: pytest.MonkeyPatch, _isolated_rotation: _Redis
+) -> None:
+    channels = [make_channel(slug) for slug in ("a", "b", "c", "d")]
+    started: list[str] = []
+
+    async def fake_list_channels(*, enabled_only: bool = True) -> list[Channel]:
+        return channels
+
+    async def fake_last_run(channel_id: str, *, trigger: str) -> None:
+        return None
 
     async def fake_active_run(channel_id: str) -> None:
         return None
@@ -123,16 +171,11 @@ async def test_a_rotation_window_holds_the_next_desks_back(
     async def fake_enqueue(**_: object) -> str:
         return "1-0"
 
-    async def fake_get_redis() -> _FakeRedis:
-        return fake
-
     monkeypatch.setattr(queue, "list_channels", fake_list_channels)
     monkeypatch.setattr(queue, "last_run", fake_last_run)
     monkeypatch.setattr(queue, "active_run", fake_active_run)
     monkeypatch.setattr(queue, "create_run", fake_create_run)
     monkeypatch.setattr(queue, "enqueue", fake_enqueue)
-    monkeypatch.setattr(queue, "get_redis", fake_get_redis)
-    monkeypatch.setattr(queue, "overrides", _NoOverrides())
     monkeypatch.setattr(
         queue,
         "get_settings",
@@ -141,45 +184,43 @@ async def test_a_rotation_window_holds_the_next_desks_back(
         ),
     )
 
+    assert await queue.scheduler_tick() == 2
+    assert started == ["a", "b"]
     assert await queue.scheduler_tick() == 0
-    assert started == []
+    _isolated_rotation.store[queue.ROTATION_KEY] = str(time.time() - 3600)
+    assert await queue.scheduler_tick() == 2
+    assert started == ["a", "b", "c", "d"]
 
 
 @pytest.mark.asyncio
-async def test_an_open_window_starts_the_subset_and_marks_the_rotation(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_one_due_desk_is_not_held_for_the_group_pause(
+    monkeypatch: pytest.MonkeyPatch, _isolated_rotation: _Redis
 ) -> None:
-    channels = due_pairs(["a", "b", "c", "d"])
-    fake = _FakeRedis()
+    """Its Fetch frequency has elapsed, and it is not part of a crowd."""
+    channel = make_channel("solo", interval=60)
     started: list[str] = []
 
     async def fake_list_channels(*, enabled_only: bool = True) -> list[Channel]:
-        return [channel for channel, _ in channels]
+        return [channel]
 
     async def fake_last_run(channel_id: str, *, trigger: str) -> dict[str, object]:
-        return {"started_at": utcnow() - timedelta(hours=48)}
+        return {"started_at": utcnow() - timedelta(minutes=61)}
 
     async def fake_active_run(channel_id: str) -> None:
         return None
 
     async def fake_create_run(channel_id: str, *, trigger: str, requested_by: str) -> str:
         started.append(channel_id)
-        return f"run-{channel_id}"
+        return "run"
 
-    async def fake_enqueue(**kwargs: object) -> str:
-        assert kwargs["trigger"] == "schedule"
+    async def fake_enqueue(**_: object) -> str:
         return "1-0"
-
-    async def fake_get_redis() -> _FakeRedis:
-        return fake
 
     monkeypatch.setattr(queue, "list_channels", fake_list_channels)
     monkeypatch.setattr(queue, "last_run", fake_last_run)
     monkeypatch.setattr(queue, "active_run", fake_active_run)
     monkeypatch.setattr(queue, "create_run", fake_create_run)
     monkeypatch.setattr(queue, "enqueue", fake_enqueue)
-    monkeypatch.setattr(queue, "get_redis", fake_get_redis)
-    monkeypatch.setattr(queue, "overrides", _NoOverrides())
     monkeypatch.setattr(
         queue,
         "get_settings",
@@ -187,18 +228,7 @@ async def test_an_open_window_starts_the_subset_and_marks_the_rotation(
             refresh_interval_minutes=720, ai_desks_per_tick=2, ai_rotation_minutes=60
         ),
     )
+    _isolated_rotation.store[queue.ROTATION_KEY] = str(time.time())
 
-    assert await queue.scheduler_tick(rng=random.Random(7)) == 2
-    assert len(set(started)) == 2
-    assert queue.ROTATION_KEY in fake.store
-
-
-@pytest.mark.asyncio
-async def test_an_unreadable_rotation_marker_fails_open(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pacing is not a safety control: a Redis outage must not stop publishing."""
-
-    async def broken() -> None:
-        raise RuntimeError("redis down")
-
-    monkeypatch.setattr(queue, "get_redis", broken)
-    assert await queue._rotation_open(60) is True
+    assert await queue.scheduler_tick() == 1
+    assert started == ["solo"]

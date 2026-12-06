@@ -70,6 +70,7 @@ class FetchOutcome:
     last_modified: str | None = None
     error: str | None = None
     blocked: bool = False
+    retry_after_s: float | None = None
 
 
 def topic_from_row(row: dict[str, Any]) -> Topic:

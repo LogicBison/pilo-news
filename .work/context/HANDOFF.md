@@ -2,8 +2,10 @@
 
 ## Session status
 
-**Closed:** 2026-12-04 - verified and repaired the Spanish cybersecurity + single-source fetch work; whole tree committed and pushed. No ticket ref. Production still empty.
-**Updated:** 2026-12-04
+**Closed:** 2026-12-06 - each desk is fetched on its Fetch frequency; due desks start in groups; same-site sources wait a short cool-off. Whole tree committed and pushed. No ticket ref. Not deployed.
+**Updated:** 2026-12-06
+
+Treat the next chat as a **new session**: do not assume unwritten goals from prior threads unless they appear in this file or linked artifacts.
 
 **Open follow-ups (2026-12-04, awaiting owner approval):** ingest single-source regression test (`tests/integration/test_ingest.py`), SPEC R9 + OpenAPI snapshot alignment for `source_id`, and the pre-existing partner-key e2e failure (fix the assertion at `apps/web/e2e/admin.spec.ts:209` or revoke stale dev keys). All three sit outside the declared touch-scope.
 **Owner decision (2026-12-04):** keep the byline. "Original article by" / "Artículo original de" stays on `articles.publisher`. No copy change.
@@ -13,9 +15,15 @@
 - Enabled, grade A: Segu-Info, Elhacker.net, Kaspersky, Security Artwork. Security Artwork kept 0 stories. Left unenabled: WeLiveSecurity, MuySeguridad, Hackplayers, Noticias Seguridad, Cybersecurity News. INCIBE still times out at the 12s limit.
 - Admin Refresh: pick a channel, then all sources or one. Sources tab: Fetch now on that row. Dev proof: Kaspersky run `6490a8eb` polled 1 feed, status ok.
 
-**Repository state:** whole tree committed and pushed this close. No task registry, no `.work/active-ref`. Production still needs a deploy. Dev stack stopped on owner instruction; do not run it without a new request. Web is Next 16.4.6 locally.
+**Repository state:** fetch-frequency work committed and pushed this close. No task registry, no `.work/active-ref`. Production still needs a deploy. Dev stack is stopped. Web is Next 16.4.6 locally.
 
-**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit, then discover the three Spanish feeds. Repin Next on 2026-12-15.
+**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit on the production host, then confirm a desk fetches on its Fetch frequency.
+
+**This cycle (2026-12-06)**
+- Fetch frequency on each desk is the wait: deployment default (12 hours) or that desk's custom hours.
+- Desks already due start in groups (`ai_desks_per_tick`). The pause before the next group is `ai_rotation_minutes`, shortened to the shortest waiting frequency. One due desk is not held for that pause.
+- Sources on different hosts are fetched one after another in one batch. A second source on the same host waits up to 2 minutes, then is fetched. Summaries stay in the other app.
+- api `pytest -q`: 373 passed. ruff, format, and mypy clean. Message catalogs: 649 keys. Not deployed.
 
 **This cycle (2026-12-03)**
 - Twelve channels, from `docs/channel-inventory.md`.

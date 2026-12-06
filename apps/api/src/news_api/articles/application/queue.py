@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
-import random
 import time
 from typing import Any
 
@@ -34,12 +32,11 @@ GROUP = "worker"
 DEAD = "news:jobs:dead"
 RETRY_ZSET = "news:jobs:retry"
 RETRY_KEY = "news:job:retry"
-# When the last rotation started. Pacing only: the spend ceiling lives in the
-# Postgres ledger, so losing this key costs one extra rotation, not money.
-ROTATION_KEY = "scheduler:rotation_at"
 BACKOFF_SECONDS = (60, 300, 1500)
-# Process-local draw for the rotation. Tests pass their own seeded Random.
-_rng = random.Random()
+# When the last group of already-due desks was started. This spaces a crowd.
+# It does not decide how often one desk is fetched.
+ROTATION_KEY = "scheduler:rotation_at"
+CURSOR_KEY = "scheduler:fetch_cursor"
 
 
 def consumer_name() -> str:
@@ -157,35 +154,44 @@ async def dead_letter(fields: dict[str, str], error: str) -> None:
     log.error("worker.dead_letter", industry=fields.get("industry"), error=error[:120])
 
 
-def _stagger(industry: str) -> int:
-    digest = hashlib.sha256(industry.encode("utf-8")).hexdigest()
-    return int(digest[:8], 16) % 600
+def _rotate(due: list[Any], last_slug: str | None) -> list[Any]:
+    """Continue after the desk that started last, so the same desks are not always first."""
+    if not last_slug:
+        return due
+    for index, channel in enumerate(due):
+        if channel.slug == last_slug:
+            return due[index + 1 :] + due[: index + 1]
+    return due
 
 
-async def scheduler_tick(*, rng: random.Random | None = None) -> int:
-    """Start the due desks - a weighted-random subset of them, not all at once.
+async def scheduler_tick() -> int:
+    """Start desks whose Fetch frequency has elapsed.
 
-    Two gates stack. The per-channel interval decides whether a desk is *due*;
-    the rotation window decides how many due desks may *start* now. With twelve
-    channels and a tight budget, running every due desk on the same tick gives
-    each of them one summary; rotating gives a few of them a full run and comes
-    back for the others later, which is more useful per dollar. The draw is
-    weighted by staleness, so a desk that keeps losing gets heavier until it
-    wins - no channel is starved, and the order is not guessable.
-
-    The rotation window lives in Redis. Losing it costs one extra rotation, not
-    a cent: the spend ceiling is enforced by the Postgres ledger, not here.
+    Each desk waits for its own cadence: the custom minutes saved for it, or
+    the deployment default (12 hours) when the desk is set to use that default.
+    Desks that are already due start in groups. The group size and the pause
+    before the next group are the rotation settings. That pause is never
+    longer than the shortest Fetch frequency among the desks that are waiting,
+    and a desk is never fetched before its own frequency has elapsed.
     """
     settings = get_settings()
     default_interval = settings.refresh_interval_minutes
     per_tick = max(
-        0, await overrides.effective_int("ai_desks_per_tick", int(settings.ai_desks_per_tick))
+        1,
+        await overrides.effective_int(
+            "ai_desks_per_tick",
+            int(getattr(settings, "ai_desks_per_tick", None) or 100),
+        ),
     )
     window_minutes = max(
-        0, await overrides.effective_int("ai_rotation_minutes", int(settings.ai_rotation_minutes))
+        0,
+        await overrides.effective_int(
+            "ai_rotation_minutes",
+            int(getattr(settings, "ai_rotation_minutes", None) or 0),
+        ),
     )
     now = utcnow()
-    due: list[tuple[Any, float]] = []
+    due: list[tuple[Any, int]] = []
     for channel in await list_channels(enabled_only=True):
         if not channel.auto_fetch_enabled:
             continue
@@ -198,20 +204,20 @@ async def scheduler_tick(*, rng: random.Random | None = None) -> int:
                 elapsed = now.timestamp() - started.timestamp()
             else:
                 elapsed = interval_seconds
-            if elapsed < interval_seconds + _stagger(channel.slug):
+            if elapsed < interval_seconds:
                 continue
-            weight = elapsed / max(1, interval_seconds)
-        else:
-            # Never run: the keenest candidate, but still one draw among many.
-            weight = 2.0
         if await active_run(channel.id):
             continue
-        due.append((channel, weight))
+        due.append((channel, interval_minutes))
     if not due:
         return 0
-    if len(due) > per_tick and not await _rotation_open(window_minutes):
+    # The cool-off between groups cannot outlast the fastest desk's own setting.
+    shortest = min(interval for _, interval in due)
+    cooloff = min(window_minutes, shortest) if window_minutes else 0
+    if len(due) > per_tick and not await _rotation_open(cooloff):
         return 0
-    picked = select_desks(due, per_tick=per_tick, rng=rng)
+    ordered = _rotate([channel for channel, _ in due], await _fetch_cursor())
+    picked = ordered[:per_tick]
     enqueued = 0
     for channel in picked:
         run_id = await create_run(channel.id, trigger="schedule", requested_by="scheduler")
@@ -224,46 +230,20 @@ async def scheduler_tick(*, rng: random.Random | None = None) -> int:
             interval_minutes=channel.effective_fetch_interval(default_interval),
             schedule_source="channel" if channel.fetch_interval_minutes else "default",
         )
-    if enqueued:
+    if enqueued and len(due) > enqueued:
         await _mark_rotation()
-    if len(due) > enqueued:
-        log.info(
-            "scheduler.rotated",
-            due=len(due),
-            started=enqueued,
-            deferred=[channel.slug for channel, _ in due if channel not in picked],
-        )
+        await _save_fetch_cursor(picked[-1].slug)
     return enqueued
 
 
-def select_desks(
-    due: list[tuple[Any, float]], *, per_tick: int, rng: random.Random | None = None
-) -> list[Any]:
-    """Weighted sampling without replacement over the due desks."""
-    if per_tick <= 0 or not due:
-        return []
-    if len(due) <= per_tick:
-        return [channel for channel, _ in due]
-    draw = _rng if rng is None else rng
-    pool = list(due)
-    picked: list[Any] = []
-    for _ in range(per_tick):
-        # A floor on the weight: a desk that just missed the draw stays in it.
-        weights = [max(0.05, weight) for _, weight in pool]
-        choice = draw.choices(pool, weights=weights, k=1)[0]
-        picked.append(choice[0])
-        pool.remove(choice)
-    return picked
-
-
 async def _rotation_open(window_minutes: int) -> bool:
-    """Whether a rotation may start now. An unreadable marker means yes."""
+    """Whether another group of due desks may start. A missing marker means yes."""
     if window_minutes <= 0:
         return True
     try:
         client = await get_redis()
         raw = await client.get(ROTATION_KEY)
-    except Exception as exc:  # pacing is not a safety control
+    except Exception as exc:
         log.warning("scheduler.rotation_marker_unreadable", error=type(exc).__name__)
         return True
     if not raw:
@@ -280,6 +260,24 @@ async def _mark_rotation() -> None:
         await client.set(ROTATION_KEY, str(time.time()), ex=86400)
     except Exception as exc:  # pragma: no cover - pacing only
         log.warning("scheduler.rotation_marker_unwritable", error=type(exc).__name__)
+
+
+async def _fetch_cursor() -> str | None:
+    try:
+        client = await get_redis()
+        raw = await client.get(CURSOR_KEY)
+    except Exception as exc:
+        log.warning("scheduler.cursor_unreadable", error=type(exc).__name__)
+        return None
+    return str(raw) if raw else None
+
+
+async def _save_fetch_cursor(slug: str) -> None:
+    try:
+        client = await get_redis()
+        await client.set(CURSOR_KEY, slug, ex=86400)
+    except Exception as exc:  # pragma: no cover - order only
+        log.warning("scheduler.cursor_unwritable", error=type(exc).__name__)
 
 
 async def _process_offer_job(fields: dict[str, str]) -> None:

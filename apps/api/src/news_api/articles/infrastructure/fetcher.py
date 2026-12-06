@@ -208,9 +208,22 @@ async def _read_capped(response: httpx.Response) -> bytes:
 
 
 def _outcome(
-    source: Source, status: str, *, error: str | None = None, blocked: bool = False
+    source: Source,
+    status: str,
+    *,
+    error: str | None = None,
+    blocked: bool = False,
+    retry_after_s: float | None = None,
 ) -> FetchOutcome:
-    return FetchOutcome(source.id, source.name, status, [], error=error, blocked=blocked)
+    return FetchOutcome(
+        source.id,
+        source.name,
+        status,
+        [],
+        error=error,
+        blocked=blocked,
+        retry_after_s=retry_after_s,
+    )
 
 
 async def fetch_source(
@@ -287,6 +300,7 @@ async def fetch_source(
                 source,
                 "rate_limited",
                 error=f"{decision.reason}: retry in {int(decision.wait_s)}s",
+                retry_after_s=decision.wait_s,
             )
 
         attempt = 0

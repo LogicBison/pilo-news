@@ -1,12 +1,28 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-12-04 (single-source fetch committed and pushed)
+**Updated:** 2026-12-06 (fetch frequency committed; production deploy still open)
 
 ---
 
+## Fetch scheduling (2026-12-06)
+
+Each desk is fetched on its Fetch frequency: a custom cadence, or the deployment default (720 minutes) when set to "Use the deployment default". A desk is not fetched before that time. When several desks are already due, they start in groups of `ai_desks_per_tick`, and the next group waits `ai_rotation_minutes`, shortened to the shortest Fetch frequency among the desks that are waiting. Inside a run, sources on different hosts are fetched one after another in one batch. A second source on a host already in that batch waits for the host cool-off, up to 2 minutes, then is fetched. A longer ban waits for the desk's next frequency. Auto-fetch off and an in-progress run still skip that desk. `sources.poll_interval_min` stays declarative.
+
+## AI change risk summary
+
+- AI-assisted: yes.
+- Boundaries crossed: 1 (articles scheduler). Admin copy only.
+- New cross-boundary deps: none.
+- Test isolation: `apps/api/tests/unit/test_scheduler_rotation.py`, `apps/api/tests/unit/test_scheduler_schedule.py`.
+- Human architectural review: optional. Desk timing uses each channel's Fetch frequency. Group size and the pause between groups still come from the rotation fields.
+- Blast radius: a wrong due check skips a desk or fetches it early. Articles already stored are unchanged.
+- Recommendation: `merge_ok` after the scheduler unit tests pass.
+
 ## Recommended next
 
-**Deploy this commit to prd** (owner runs production): `git pull` + `./bin/start.sh --env prd up`, then confirm the Spanish cybersecurity desk serves stories. After that, **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+**Deploy the fetch-frequency commit to prd** (owner runs production): on the production host, `git pull` then `./bin/start.sh --env prd up`, then `./bin/start.sh --env prd status`. After that, **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+
+**Done 2026-12-06:** each desk fetches on its Fetch frequency. Due desks start in groups. Same-host sources wait a short cool-off. api 373 passed. Whole tree committed and pushed this close. Not deployed.
 
 **Done 2026-12-04:** verified and repaired the uncommitted Spanish cybersecurity + single-source fetch work: api 374 passed, ruff/format/mypy clean; web lint/tsc clean, 649 keys EN=ES; admin e2e refresh passed. Whole tree committed and pushed this close. Dev stack stopped afterwards on owner instruction.
 
