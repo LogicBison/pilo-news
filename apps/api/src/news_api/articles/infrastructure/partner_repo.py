@@ -39,7 +39,8 @@ SOURCE_TEXT_STATE_SQL = """(CASE WHEN a.source_text_status IS NULL THEN NULL
     ELSE a.source_text_status END)"""
 
 LIST_COLUMNS = f"""
-    a.id, i.slug AS industry, a.language, a.title, a.canonical_url, a.publisher,
+    a.id, i.slug AS industry, a.language, a.title, a.title_og, a.excerpt, a.excerpt_og,
+    a.canonical_url, a.publisher,
     a.published_at, a.fetched_at, a.updated_at, a.status, a.summary_source,
     a.revision, a.source_id, a.score, a.coverage, {PROCESSING_SQL} AS processing,
     {SOURCE_TEXT_STATE_SQL} AS source_text_status
@@ -47,7 +48,7 @@ LIST_COLUMNS = f"""
 
 DETAIL_COLUMNS = (
     LIST_COLUMNS
-    + """, a.excerpt, a.summary, a.summary_language, a.content, a.content_updated_at,
+    + """, a.summary, a.summary_language, a.content, a.content_updated_at,
     CASE WHEN a.source_text_expires_at > now() THEN a.source_text END AS source_text,
     a.source_text_error, a.source_text_attempts,
     CASE WHEN a.source_text_status = 'pending' THEN a.source_text_next_at END
@@ -166,19 +167,18 @@ async def get_article(article_id: str) -> dict[str, Any] | None:
 
 
 def coverage_after_write(
-    *, summary: str | None, content: str | None, has_full_text: bool
+    *, title: str | None, summary: str | None, stored_summary_empty: bool
 ) -> str | None:
     """How this write sets coverage. None means leave the stored value.
 
-    A summary write is ``saved``, the same as a finished article. A title
-    write with no summary and no full text on file is ``partial``. A title
-    correction of a story that already has text does not change coverage.
+    A summary in the update is ``saved``. An update that includes a title and
+    leaves the summary empty is ``partial``.
     """
     if summary is not None:
         return "saved"
-    if content is not None or has_full_text:
-        return None
-    return "partial"
+    if title is not None and stored_summary_empty:
+        return "partial"
+    return None
 
 
 async def write_back(
@@ -188,6 +188,7 @@ async def write_back(
     content: str | None,
     summary: str | None,
     summary_language: str | None,
+    excerpt: str | None,
     expected_revision: int | None,
 ) -> dict[str, Any]:
     """Apply a partner write atomically; the row lock makes `expected_revision` exact."""
@@ -198,12 +199,7 @@ async def write_back(
                     text(
                         """
                         SELECT revision, language,
-                               COALESCE(BTRIM(content), '') <> '' AS has_content,
-                               (
-                                   source_text_status = 'ok'
-                                   AND source_text_expires_at > now()
-                                   AND COALESCE(BTRIM(source_text), '') <> ''
-                               ) AS has_source_text
+                               COALESCE(BTRIM(summary), '') = '' AS summary_empty
                         FROM articles
                         WHERE id = CAST(:id AS uuid)
                         FOR UPDATE
@@ -226,6 +222,9 @@ async def write_back(
         if title is not None:
             sets.append("title = :title")
             params["title"] = title
+        if excerpt is not None:
+            sets.append("excerpt = :excerpt")
+            params["excerpt"] = excerpt
         if content is not None:
             sets += ["content = :content", "content_updated_at = now()"]
             params["content"] = content
@@ -239,9 +238,9 @@ async def write_back(
             params["summary"] = summary
             params["summary_language"] = summary_language or locked["language"]
         decided = coverage_after_write(
+            title=title,
             summary=summary,
-            content=content,
-            has_full_text=bool(locked["has_content"] or locked["has_source_text"]),
+            stored_summary_empty=bool(locked["summary_empty"]),
         )
         if decided is not None:
             sets.append("coverage = :coverage")

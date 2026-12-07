@@ -66,8 +66,12 @@ def card(row: dict[str, Any], topics: list[dict[str, str]]) -> dict[str, Any]:
     return {
         "id": str(row["id"]),
         "title": str(row["title"]),
+        "title_og": str(row.get("title_og") or row["title"]),
         "summary": row.get("summary"),
         "excerpt": row.get("excerpt"),
+        "excerpt_og": row.get("excerpt_og")
+        if row.get("excerpt_og") is not None
+        else row.get("excerpt"),
         "coverage": row.get("coverage"),
         "url": str(row["canonical_url"]),
         "publisher": str(row.get("publisher") or ""),

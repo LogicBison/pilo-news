@@ -33,8 +33,10 @@ export function displayedStory(
 export interface ArticleCard {
   id: string;
   title: string;
+  title_og?: string | null;
   summary: string | null;
   excerpt: string | null;
+  excerpt_og?: string | null;
   coverage?: "partial" | "saved" | null;
   url: string;
   publisher: string;

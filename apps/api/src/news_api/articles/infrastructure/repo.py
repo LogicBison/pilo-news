@@ -45,18 +45,23 @@ async def upsert_article(candidate: Candidate) -> tuple[str, bool]:
     row = await fetch_one(
         """
         INSERT INTO articles (
-            id, industry_id, source_id, canonical_url, title, excerpt, publisher,
+            id, industry_id, source_id, canonical_url, title, title_og, excerpt, excerpt_og,
+            publisher,
             language, published_at, fetched_at, score, corroboration,
             corroborating_sources, verification, status, is_seed
         ) VALUES (
             CAST(:id AS uuid), :industry_id, CAST(:source_id AS uuid), :canonical_url, :title,
-            :excerpt, :publisher, :language, :published_at, now(), :score, :corroboration,
+            :title, :excerpt, :excerpt, :publisher, :language, :published_at, now(), :score,
+            :corroboration,
             CAST(:corroborating_sources AS jsonb), :verification, 'published', :is_seed
         )
         ON CONFLICT (canonical_url) DO UPDATE SET
             title = CASE WHEN articles.partner_updated_at IS NULL
                          THEN EXCLUDED.title ELSE articles.title END,
-            excerpt = EXCLUDED.excerpt,
+            title_og = COALESCE(articles.title_og, EXCLUDED.title),
+            excerpt = CASE WHEN articles.partner_updated_at IS NULL
+                           THEN EXCLUDED.excerpt ELSE articles.excerpt END,
+            excerpt_og = COALESCE(articles.excerpt_og, EXCLUDED.excerpt),
             publisher = EXCLUDED.publisher,
             published_at = EXCLUDED.published_at,
             fetched_at = now(),

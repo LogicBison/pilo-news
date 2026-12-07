@@ -48,6 +48,7 @@ DEFAULT_LIMIT = 50
 MAX_CONTENT = 500_000
 MAX_SUMMARY = 4_000
 MAX_TITLE = 500
+MAX_EXCERPT = 4_000
 
 
 def _timestamp(request: Request, name: str) -> datetime | None:
@@ -143,6 +144,11 @@ def article_dto(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
         "industry": row["industry"],
         "language": row["language"],
         "title": row["title"],
+        "title_og": row.get("title_og") or row["title"],
+        "excerpt": row.get("excerpt"),
+        "excerpt_og": row.get("excerpt_og")
+        if row.get("excerpt_og") is not None
+        else row.get("excerpt"),
         "url": row["canonical_url"],
         "publisher": row["publisher"],
         "published_at": _iso(row["published_at"]),
@@ -159,7 +165,6 @@ def article_dto(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
     }
     if detail:
         data.update(
-            excerpt=row["excerpt"],
             summary=row["summary"],
             summary_language=row["summary_language"],
             content=row["content"],
@@ -236,6 +241,7 @@ class ArticleWrite(BaseModel):
     model_config = {"extra": "forbid"}
 
     title: str | None = None
+    excerpt: str | None = None
     content: str | None = None
     summary: str | None = None
     summary_language: Annotated[str | None, Field(pattern="^(en|es)$")] = None
@@ -245,6 +251,11 @@ class ArticleWrite(BaseModel):
     @classmethod
     def _title(cls, value: str | None) -> str | None:
         return _clean(value, limit=MAX_TITLE, field="title")
+
+    @field_validator("excerpt")
+    @classmethod
+    def _excerpt(cls, value: str | None) -> str | None:
+        return _clean(value, limit=MAX_EXCERPT, field="excerpt")
 
     @field_validator("content")
     @classmethod
@@ -261,14 +272,20 @@ class ArticleWrite(BaseModel):
 async def write_article(
     article_id: str, payload: ArticleWrite, request: Request, response: Response
 ) -> Any:
-    if payload.title is None and payload.content is None and payload.summary is None:
-        raise ValidationProblem("Send at least one of title, content or summary.")
+    if (
+        payload.title is None
+        and payload.excerpt is None
+        and payload.content is None
+        and payload.summary is None
+    ):
+        raise ValidationProblem("Send at least one of title, excerpt, content or summary.")
     if payload.summary_language and payload.summary is None:
         raise ValidationProblem("summary_language needs a summary.")
     key = request.state.api_key
     row = await repo.write_back(
         _article_uuid(article_id),
         title=payload.title,
+        excerpt=payload.excerpt,
         content=payload.content,
         summary=payload.summary,
         summary_language=payload.summary_language,
@@ -281,7 +298,11 @@ async def write_article(
         entity_id=str(row["id"]),
         payload={
             "key_prefix": key["key_prefix"],
-            "fields": [name for name in ("title", "content", "summary") if getattr(payload, name)],
+            "fields": [
+                name
+                for name in ("title", "excerpt", "content", "summary")
+                if getattr(payload, name)
+            ],
             "revision": int(row["revision"]),
             "processing": row["processing"],
         },

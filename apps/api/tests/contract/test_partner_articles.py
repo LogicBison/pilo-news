@@ -292,10 +292,14 @@ async def test_reingest_keeps_partner_title_and_summary(client, writer) -> None:
     )
     await upsert_article(candidate)
     after = await fetch_one(
-        "SELECT title, content, excerpt FROM articles WHERE id = CAST(:id AS uuid)",
+        "SELECT title, title_og, content, excerpt, excerpt_og FROM articles WHERE id = CAST(:id AS uuid)",
         {"id": article["id"]},
     )
-    assert after == {"title": "Partner title", "content": "Body.", "excerpt": "new excerpt"}
+    assert after["title"] == "Partner title"
+    assert after["title_og"] == "A regulation update for professional readers"
+    assert after["content"] == "Body."
+    assert after["excerpt"] == "Regulators published a compliance update that changes deadlines."
+    assert after["excerpt_og"] == "Regulators published a compliance update that changes deadlines."
 
 
 @pytest.mark.asyncio
@@ -325,8 +329,10 @@ async def test_a_title_without_full_text_is_partial_and_keeps_the_excerpt(
     assert data["coverage"] == "partial"
     assert data["processing"] == "partial"
     assert data["title"] == "Title only"
+    assert data["title_og"] == "Feed headline"
     assert data["summary"] is None
     assert data["excerpt"] == "The publisher blurb stays in the record."
+    assert data["excerpt_og"] == "The publisher blurb stays in the record."
     listed = await client.get(BASE, headers=headers(reader), params={"processing": "new"})
     assert str(article["id"]) not in {row["id"] for row in listed.json()["data"]}
     public = await client.get("/v1/news", params={"industry": "legal", "locale": "en"})
@@ -334,6 +340,8 @@ async def test_a_title_without_full_text_is_partial_and_keeps_the_excerpt(
     assert card["coverage"] == "partial"
     assert card["summary"] is None
     assert card["excerpt"] == "The publisher blurb stays in the record."
+    assert card["title"] == "Title only"
+    assert card["title_og"] == "Feed headline"
 
     saved = await client.patch(
         f"{BASE}/{article['id']}",
@@ -345,7 +353,9 @@ async def test_a_title_without_full_text_is_partial_and_keeps_the_excerpt(
 
 
 @pytest.mark.asyncio
-async def test_a_title_correction_keeps_coverage_when_full_text_exists(client, writer) -> None:
+async def test_a_title_with_an_empty_summary_is_partial_even_when_text_exists(
+    client, writer
+) -> None:
     from news_api.platform.db import execute
 
     article = await add_article(title="Feed headline")
@@ -365,8 +375,9 @@ async def test_a_title_correction_keeps_coverage_when_full_text_exists(client, w
         headers=headers(writer),
     )
     assert written.status_code == 200
-    assert written.json()["data"]["coverage"] is None
+    assert written.json()["data"]["coverage"] == "partial"
     assert written.json()["data"]["title"] == "Corrected title"
+    assert written.json()["data"]["excerpt_og"] == written.json()["data"]["excerpt"]
 
 
 @pytest.mark.asyncio
