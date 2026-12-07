@@ -32,6 +32,7 @@ log = structlog.get_logger(__name__)
 
 HTML_TYPES = ("text/html", "application/xhtml+xml")
 AMP_MAX_WAIT_S = 10.0
+NO_ARTICLE_TEXT = "no article text found"
 
 
 @dataclass(frozen=True)
@@ -214,4 +215,4 @@ async def _fetch_page(http: httpx.AsyncClient, url: str, *, allow_http: bool) ->
             return PageResult("failed", error=access_wall)
         if text:
             return PageResult("ok", text=text)
-    return PageResult("failed", error="no article text found")
+    return PageResult("failed", error=NO_ARTICLE_TEXT)

@@ -407,9 +407,31 @@ async def _offer(args: argparse.Namespace) -> int:
     return 2
 
 
+async def _retry_page_text(args: argparse.Namespace) -> int:
+    from news_api.articles.application.source_text import requeue_unextracted_pages
+
+    try:
+        report = await requeue_unextracted_pages(days=args.days, apply=args.apply)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    mode = "queued" if args.apply else "dry-run"
+    print(
+        f"{mode}: {report['matched']} articles, {len(report['hosts'])} hosts, "
+        f"last {report['days']} days"
+    )
+    for host, count in report["hosts"].items():
+        print(f"  {host or '(no host)'}  {count}")
+    if not args.apply and report["matched"]:
+        print("re-run with --apply to queue them")
+    return 0
+
+
 async def _run(args: argparse.Namespace) -> int:
     if args.command == "refresh":
         return await _refresh(args)
+    if args.command == "retry-page-text":
+        return await _retry_page_text(args)
     if args.command == "status":
         return await _status(args)
     if args.command == "hash-password":
@@ -432,6 +454,18 @@ async def _run(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="news-api", description="System News operator CLI")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    retry_pages = sub.add_parser(
+        "retry-page-text",
+        help="re-queue recent pages that failed with no article text found",
+    )
+    retry_pages.add_argument("--days", type=int, default=7)
+    retry_pages.add_argument(
+        "--apply",
+        action="store_true",
+        help="queue the fetches; without this the command only prints counts",
+    )
+    retry_pages.set_defaults(func=_retry_page_text)
 
     refresh = sub.add_parser("refresh", help="enqueue an ingestion run")
     refresh.add_argument("--industry", default="all")

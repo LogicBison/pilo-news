@@ -19,9 +19,14 @@ from urllib.parse import urlsplit
 import structlog
 
 from news_api.articles.infrastructure import partner_repo as repo
-from news_api.articles.infrastructure.page_fetcher import PageResult, fetch_page_text
+from news_api.articles.infrastructure.page_fetcher import (
+    NO_ARTICLE_TEXT,
+    PageResult,
+    fetch_page_text,
+)
 from news_api.articles.infrastructure.text_extract import LOGIN_WALL, PAYWALL
 from news_api.platform.clock import utcnow
+from news_api.platform.db import fetch_all
 from news_api.platform.settings import get_settings
 
 log = structlog.get_logger(__name__)
@@ -86,6 +91,53 @@ async def _handle(row: dict[str, Any]) -> str:
         article_id, delay_s=_backoff(attempts), error=result.error, attempt=True
     )
     return "retry"
+
+
+async def requeue_unextracted_pages(*, days: int, apply: bool) -> dict[str, Any]:
+    """Queue another page fetch for recent false empties.
+
+    Only a stored ``no article text found`` is eligible. Login walls, paywalls,
+    and other failures stay as they are. Nothing is downloaded here: the worker
+    drains the queue, one page per host per pass. A second page on the same
+    host waits out that host's cool-off.
+    """
+    if days < 1:
+        raise ValueError("days must be at least 1")
+    rows = await fetch_all(
+        """
+        SELECT id::text AS id, canonical_url
+        FROM articles
+        WHERE status = 'published'
+          AND source_text_status = 'failed'
+          AND source_text_error = :error
+          AND published_at >= now() - make_interval(days => :days)
+        ORDER BY canonical_url
+        """,
+        {"error": NO_ARTICLE_TEXT, "days": days},
+    )
+    hosts: dict[str, int] = {}
+    queued = 0
+    floor = max(float(get_settings().fetch_host_floor_s), 5.0)
+    for row in rows:
+        host = urlsplit(str(row["canonical_url"])).hostname or ""
+        index = hosts.get(host, 0)
+        hosts[host] = index + 1
+        if not apply:
+            continue
+        if not await repo.enqueue_source_text(str(row["id"])):
+            continue
+        queued += 1
+        if index:
+            await repo.reschedule_source_text(
+                str(row["id"]), delay_s=index * floor, error=None, attempt=False
+            )
+    return {
+        "matched": len(rows),
+        "queued": queued,
+        "apply": apply,
+        "days": days,
+        "hosts": dict(sorted(hosts.items())),
+    }
 
 
 async def process_due(*, limit: int = 20, article_id: str | None = None) -> dict[str, int]:
