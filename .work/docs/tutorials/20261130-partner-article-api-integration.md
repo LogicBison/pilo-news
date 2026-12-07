@@ -101,35 +101,9 @@ Send at least one of title, content, summary. Omitted fields stay as they are. T
 
 Effects: a partner title survives later feed refreshes; a partner summary is never replaced by ingestion or an AI reset; the summary becomes visible on public channel pages. Content is never shown publicly. Each write is audited.
 
-## 5b. Get the page text for processing (on request)
+## 5b. Do not request a publisher fetch
 
-The API does not hold article text by default. Ask for it when your worker is about to process an article:
-
-```bash
-curl -X POST -H "X-API-Key: $KEY" "$API/v1/partner/articles/$ID/source-text"
-```
-
-The request is recorded in a durable queue and the page is downloaded politely (robots.txt, per-host pacing, bot User-Agent, one page per host at a time). The text is extracted without AI and kept for **7 days**. One download is tried immediately; if the host's pacing does not allow it yet, the API answers **`202`** and a background worker finishes it. Pass `?defer=true` to only queue it.
-
-| Response | Meaning |
-|----------|---------|
-| `200`, `source_text_status: ok` | text is in `source_text` |
-| `200`, `blocked` | robots.txt, the publisher or an anti-bot page said no (final) |
-| `200`, `skipped` | proprietary source, headline and link only (final) |
-| `200`, `failed` | gave up after 4 tries or 24h, reason in `source_text_error` (final until `?refresh=true`) |
-| `202`, `pending` | queued; `Retry-After` and `source_text_next_attempt_at` say when the next try is due |
-
-Fields: `source_text`, `source_text_status` (also `expired` once the window ends), `source_text_error`, `source_text_origin` (`feed` or `page`), `source_text_attempts`, `source_text_requested_at`, `source_text_next_attempt_at`, `source_text_fetched_at`, `source_text_expires_at`. Being paced by our own host limiter costs no attempt; a publisher's 429/503 or a transient error does, with backoff of 5, 10, 20 minutes.
-
-Find what is ready without polling each article: `GET /v1/partner/articles?source_text=ok` (also `pending`, `blocked`, `failed`, `skipped`, `none`); every list item carries `source_text_status`. Typical worker loop: `POST` once per article, then read it (or list `source_text=ok`) on your own schedule. Do not re-POST a `pending` article: it is idempotent but pointless.
-
-Script-rendered pages are handled without running scripts: if the HTML has no text the API reads article data embedded in the page (JSON-LD, `__NEXT_DATA__`), then the page's AMP version. Paywalled or login-only pages return `blocked` or `failed`.
-
-Needs the `articles:write` key. A fresh result is returned from storage without contacting the publisher; `?refresh=true` asks again. The text is for processing only: it never changes `processing`, is not in list results, is purged after expiry and is never shown on the public site. Your worker then PATCHes its summary back as in section 5.
-
-### Where the text comes from (one request per article)
-
-When a publisher's feed already carries the full article (`content:encoded`, Atom `content`, JSON Feed `content_html`), ingest keeps that text as the temporary `source_text` (`source_text_origin: "feed"`) and the publisher's site is never contacted. `POST .../source-text` then returns it from storage. Only articles whose feed carries a teaser are downloaded from the page (`source_text_origin: "page"`), once, and the result (including a refusal) is cached for the retention window. Call `POST` once per article and read `source_text_status`; do not poll it in a loop. `http://` article links are fetched over `https://`; if a publisher cannot be reached that way, the status is `failed` with a plain reason.
+A partner cannot start a download. `POST /v1/partner/articles/{id}/source-text` is not a route. This app fetches each feed on that desk's own frequency. When the feed already carries the article, ingest stores it as `source_text` with `source_text_origin: "feed"`. Read that on the detail call. If it is missing, skip the article. Do not ask this API to fetch the publisher page.
 
 ## 6. Errors
 

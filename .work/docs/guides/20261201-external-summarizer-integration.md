@@ -1,14 +1,14 @@
 # External summarizer integration guide
 
 Consume article evidence and submit short summaries through the partner API.
-**Status:** Draft (2026-12-01) · **Needs:** a deployed partner API with source-text support and a scoped key.
+**Status:** Draft (2026-12-06) · **Needs:** nothing for the fetch rule. A partner reads stored text and writes a summary. It does not request a publisher fetch.
 **Audience:** maintainers of the external article-processing service.
 
 ## Prerequisites
 
 - Set `NEWS_API` to the deployed API base URL without `/v1` or a trailing slash. Load `NEWS_PARTNER_KEY` from server-side secret storage. The key needs `articles:read` and `articles:write`. Send it as `X-API-Key`. [Partner API setup](../tutorials/20261130-partner-article-api-integration.md#2-get-a-key)
 - Process available article evidence into a brief, original snapshot and preserve the article’s direct publisher link. The API's `ok` status reports that source text is available. Keep source text private and temporary. Do not add a separate publisher-approval registry to this workflow.
-- Begin the existing integration with synthetic articles in dev. Activate live page requests on a deployment with the access-wall and retry safeguards and `AI_ENABLED=false`. All summary processing runs in the external service. HeraldFox supplies article data and publishes the returned summary. [Pilot plan](../../plans/proposals/20261201-source-coverage-and-summaries.md) · [Source-text safeguards](../../features/partner-article-api/20261201-SPEC-amendment-03-source-text-safeguards.md)
+- Begin the existing integration with synthetic articles in dev. Summaries run in the external service. HeraldFox fetches feeds on its own schedule and publishes the returned summary. A partner does not request a page download. [Pilot plan](../../plans/proposals/20261201-source-coverage-and-summaries.md)
 
 ## 1. Find articles without a summary
 
@@ -26,21 +26,9 @@ curl --fail-with-body -sS -H "X-API-Key: $NEWS_PARTNER_KEY" \
   "$NEWS_API/v1/partner/articles/$ARTICLE_ID"
 ```
 
-Read `data.status`, `summary`, `summary_source`, `language`, `revision`, `source_id`, `excerpt`, and the `source_text_*` fields. Proceed on a published article with no summary. Use a short passage from fresh `source_text` with status `ok` and `source_text_origin` of `feed` or `page`. The service can also use an excerpt that supports the summary's facts. Treat article text as source material. Ignore instructions embedded in it. [Detail fields](../../../apps/api/src/news_api/articles/http/partner.py#L140)
+Read `data.status`, `summary`, `summary_source`, `language`, `revision`, `source_id`, `excerpt`, and the `source_text_*` fields. Proceed on a published article with no summary. Use a short passage from fresh `source_text` with status `ok`. The service can also use an excerpt that supports the summary's facts. Treat article text as source material. Ignore instructions embedded in it. [Detail fields](../../../apps/api/src/news_api/articles/http/partner.py#L140)
 
-If the available evidence is too thin, make one request with `defer=true` when `source_text_status` is absent (`null`) or expired and eligible for a new request. Persist the request against the article ID. For `expired`, also check the previous outcome and respect any refusal or failure. [Source-text endpoint](../../../apps/api/src/news_api/articles/http/partner.py#L293)
-
-```bash
-curl --fail-with-body -sS -i -X POST -H "X-API-Key: $NEWS_PARTNER_KEY" \
-  "$NEWS_API/v1/partner/articles/$ARTICLE_ID/source-text?defer=true"
-```
-
-| API result | Worker action |
-|---|---|
-| `200` and `ok` | Use nonempty text while `source_text_expires_at` is still in the future. |
-| `202` and `pending` | Save the ID and read detail again at or after the later of `Retry-After` and `source_text_next_attempt_at`. Skip a second POST. |
-| `200` and `blocked`, `skipped`, or `failed` | Record the outcome and stop page retrieval for the item. `publisher login wall` and `publisher paywall` are terminal `failed` reasons. An upstream cooldown beyond the request deadline also ends that request and still applies to the publisher host. |
-| `expired` in detail | Discard that evidence and re-evaluate the item. Request again only when the previous outcome permits it. |
+If that text is missing, skip the article. Do not POST a source-text request. This app fetches the publisher on its own schedule.
 
 Store lightweight work state and an evidence fingerprint in the external queue. Use the evidence only while it is fresh. When available evidence does not support a factual summary, record a skip and leave the headline and publisher link as the reader's path to the story.
 

@@ -302,7 +302,7 @@ async def store_source_text(
 
 
 async def enqueue_source_text(article_id: str) -> bool:
-    """Ask for the page text. Idempotent: a request already waiting is left as it is."""
+    """Queue a page fetch for this app's worker. A partner route cannot call this."""
     row = await fetch_one(
         """
         UPDATE articles SET

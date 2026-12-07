@@ -37,44 +37,43 @@ def fetched(monkeypatch):
     return calls
 
 
+async def _queue(article_id: str) -> None:
+    """The worker's own queue. A partner request cannot do this."""
+    from news_api.articles.infrastructure.partner_repo import enqueue_source_text
+
+    assert await enqueue_source_text(str(article_id))
+
+
 @pytest.mark.asyncio
-async def test_fetch_requires_a_write_key(client, fetched) -> None:
+async def test_a_partner_cannot_request_a_publisher_fetch(client, writer, fetched) -> None:
     article = await add_article()
     url = f"{BASE}/{article['id']}/source-text"
-    assert (await client.post(url)).status_code == 401
+    assert (await client.post(url)).status_code == 404
     reader = await make_key(["articles:read"])
-    assert (await client.post(url, headers=headers(reader))).status_code == 403
+    assert (await client.post(url, headers=headers(reader))).status_code == 404
+    assert (await client.post(url, headers=headers(writer))).status_code == 404
+    assert (await client.post(f"{url}?refresh=true", headers=headers(writer))).status_code == 404
+    detail = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
+    assert detail["source_text_status"] is None
     assert fetched == []
 
 
 @pytest.mark.asyncio
-async def test_fetch_stores_text_and_serves_it_with_an_expiry(client, writer, fetched) -> None:
+async def test_the_worker_queue_still_fetches_a_page_this_app_queued(
+    client, writer, fetched
+) -> None:
     article = await add_article()
-    url = f"{BASE}/{article['id']}/source-text"
-    reply = await client.post(url, headers=headers(writer))
-    assert reply.status_code == 200
-    data = reply.json()["data"]
+    await _queue(article["id"])
+    assert await queue.process_due(limit=1, article_id=article["id"]) == {"ok": 1}
+    data = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
     assert data["source_text"] == "Fetched article body for processing."
     assert data["source_text_status"] == "ok"
     assert data["source_text_expires_at"] > data["source_text_fetched_at"]
-    # temporary text is not partner output: processing state is unchanged
     assert data["processing"] == "new"
     assert data["content"] is None
-    read_back = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()
-    assert read_back["data"]["source_text"] == data["source_text"]
     assert "source_text" not in (await client.get(BASE, headers=headers(writer))).json()["data"][0]
-
-
-@pytest.mark.asyncio
-async def test_a_fresh_result_is_cached_until_refresh(client, writer, fetched) -> None:
-    article = await add_article()
-    url = f"{BASE}/{article['id']}/source-text"
-    await client.post(url, headers=headers(writer))
-    await client.post(url, headers=headers(writer))
+    assert await queue.process_due(limit=1, article_id=article["id"]) == {}
     assert len(fetched) == 1
-    await client.post(f"{url}?refresh=true", headers=headers(writer))
-    assert len(fetched) == 2
-    assert (await client.post(f"{url}?bogus=1", headers=headers(writer))).status_code == 400
 
 
 @pytest.mark.asyncio
@@ -90,16 +89,13 @@ async def test_transient_failures_are_retried_with_backoff_then_given_up(
 
     monkeypatch.setattr(queue, "fetch_page_text", flaky)
     article = await add_article()
-    url = f"{BASE}/{article['id']}/source-text"
-    first = await client.post(url, headers=headers(writer))
-    assert first.status_code == 202
-    data = first.json()["data"]
+    await _queue(article["id"])
+    assert await queue.process_due(limit=1, article_id=article["id"]) == {"retry": 1}
+    data = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
     assert data["source_text_status"] == "pending"
     assert data["source_text_error"] == "http 500"
     assert data["source_text_attempts"] == 1
-    assert int(first.headers["retry-after"]) >= 5
-    # asking again while it waits does not hit the publisher again
-    await client.post(url, headers=headers(writer))
+    assert await queue.process_due(limit=1, article_id=article["id"]) == {}
     assert calls == 1
     # make it due, run the worker pass until the attempts are spent
     for _ in range(4):
@@ -113,8 +109,9 @@ async def test_transient_failures_are_retried_with_backoff_then_given_up(
     assert final["source_text_status"] == "failed"
     assert final["source_text_error"] == "http 500"
     assert calls == 4
-    # a give-up is final until asked for again on purpose
-    assert (await client.post(url, headers=headers(writer))).status_code == 200
+    assert (
+        await client.post(f"{BASE}/{article['id']}/source-text", headers=headers(writer))
+    ).status_code == 404
     assert calls == 4
 
 
@@ -136,10 +133,9 @@ async def test_paced_host_queues_the_request_without_spending_attempts(
 
     monkeypatch.setattr(queue, "fetch_page_text", paced)
     article = await add_article()
-    url = f"{BASE}/{article['id']}/source-text"
-    reply = await client.post(url, headers=headers(writer))
-    assert reply.status_code == 202
-    data = reply.json()["data"]
+    await _queue(article["id"])
+    assert await queue.process_due(limit=1, article_id=article["id"]) == {"deferred": 1}
+    data = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
     assert data["source_text_status"] == "pending" and data["source_text_attempts"] == 0
     assert data["source_text_next_attempt_at"]
     assert data["source_text"] is None
@@ -157,7 +153,7 @@ async def test_paced_host_queues_the_request_without_spending_attempts(
 
 
 @pytest.mark.asyncio
-async def test_defer_only_queues_and_one_page_per_host_per_pass(client, writer, fetched) -> None:
+async def test_one_page_per_host_per_pass(client, fetched) -> None:
     first, second = (
         await add_article(canonical_suffix="q1"),
         await add_article(canonical_suffix="q2"),
@@ -168,10 +164,7 @@ async def test_defer_only_queues_and_one_page_per_host_per_pass(client, writer, 
             "WHERE id = CAST(:id AS uuid) RETURNING id",
             {"id": item["id"]},
         )
-        reply = await client.post(
-            f"{BASE}/{item['id']}/source-text?defer=true", headers=headers(writer)
-        )
-        assert reply.status_code == 202
+        await _queue(item["id"])
     assert fetched == []
     assert await queue.process_due() == {"ok": 1, "waiting": 1}
     assert len(fetched) == 1
@@ -184,7 +177,8 @@ async def test_list_filters_and_reports_source_text_state(client, writer, fetche
         await add_article(canonical_suffix="r1"),
         await add_article(canonical_suffix="r2"),
     )
-    await client.post(f"{BASE}/{ready['id']}/source-text", headers=headers(writer))
+    await _queue(ready["id"])
+    await queue.process_due(limit=1, article_id=ready["id"])
 
     def ids(reply) -> set[str]:
         return {item["id"] for item in reply.json()["data"]}
@@ -212,9 +206,9 @@ async def test_proprietary_sources_are_never_fetched(client, writer, fetched) ->
         "WHERE id = CAST(:id AS uuid) RETURNING id",
         {"id": article["id"]},
     )
-    data = (
-        await client.post(f"{BASE}/{article['id']}/source-text", headers=headers(writer))
-    ).json()["data"]
+    await _queue(article["id"])
+    await queue.process_due(limit=1, article_id=article["id"])
+    data = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
     assert data["source_text_status"] == "skipped"
     assert data["source_text"] is None
     assert fetched == []
@@ -226,7 +220,8 @@ async def test_expired_text_is_hidden_then_purged(client, writer, fetched) -> No
 
     article = await add_article()
     url = f"{BASE}/{article['id']}/source-text"
-    await client.post(url, headers=headers(writer))
+    await _queue(article["id"])
+    await queue.process_due(limit=1, article_id=article["id"])
     await fetch_one(
         "UPDATE articles SET source_text_expires_at = now() - interval '1 minute' "
         "WHERE id = CAST(:id AS uuid) RETURNING id",
@@ -241,20 +236,15 @@ async def test_expired_text_is_hidden_then_purged(client, writer, fetched) -> No
     )
     assert row == {"source_text": None}
     assert await purge_expired_source_text() == 0
-    # an expired result is fetched again on request
-    await client.post(url, headers=headers(writer))
-    assert len(fetched) == 2
+    assert (await client.post(url, headers=headers(writer))).status_code == 404
+    assert len(fetched) == 1
 
 
 @pytest.mark.asyncio
-async def test_partner_summary_and_link_are_public_with_source_text_private(
-    client, writer, fetched
-) -> None:
+async def test_partner_summary_and_link_are_public_with_source_text_private(client, writer) -> None:
     article = await add_article(industry="logistics", language="es")
     path = f"{BASE}/{article['id']}"
-    evidence = await client.post(f"{path}/source-text", headers=headers(writer))
-    assert evidence.status_code == 200
-    revision = evidence.json()["data"]["revision"]
+    revision = (await client.get(path, headers=headers(writer))).json()["data"]["revision"]
     summary = "La autoridad publicó el calendario. Las inspecciones comienzan en enero."
     saved = await client.patch(
         path,
@@ -270,17 +260,6 @@ async def test_partner_summary_and_link_are_public_with_source_text_private(
     assert "Fetched article body" not in public.text
     click = await client.get(f"/v1/outbound/{article['id']}", follow_redirects=False)
     assert click.status_code == 302 and click.headers["location"] == article["canonical_url"]
-
-
-@pytest.mark.asyncio
-async def test_unknown_article_is_404(client, writer, fetched) -> None:
-    missing = "00000000-0000-4000-8000-000000000000"
-    assert (
-        await client.post(f"{BASE}/{missing}/source-text", headers=headers(writer))
-    ).status_code == 404
-    assert (
-        await client.post(f"{BASE}/nope/source-text", headers=headers(writer))
-    ).status_code == 404
 
 
 # -- the page fetcher itself, against a mock publisher ------------------------------------
@@ -473,8 +452,7 @@ async def test_feed_text_is_kept_once_and_not_refetched(client, writer, fetched)
     assert await store_feed_text(str(article["id"]), body, ttl_days=7) is True
     # identical text on the next poll must not renew the retention window
     assert await store_feed_text(str(article["id"]), body, ttl_days=7) is False
-    url = f"{BASE}/{article['id']}/source-text"
-    data = (await client.post(url, headers=headers(writer))).json()["data"]
+    data = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
     assert data["source_text"] == body
     assert data["source_text_origin"] == "feed"
     assert fetched == []  # the publisher was never contacted
@@ -504,9 +482,9 @@ async def test_confirmed_login_wall_is_terminal_and_amp_is_skipped(
 
         monkeypatch.setattr(queue, "fetch_page_text", fetch)
         article = await add_article(title="Login wall queue test")
-        reply = await client.post(f"{BASE}/{article['id']}/source-text", headers=headers(writer))
-    assert reply.status_code == 200
-    data = reply.json()["data"]
+        await _queue(article["id"])
+        await queue.process_due(limit=1, article_id=article["id"])
+    data = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
     assert (data["source_text_status"], data["source_text_error"]) == (
         "failed",
         "publisher login wall",
@@ -546,14 +524,14 @@ async def test_publisher_retry_after_controls_page_queue_and_host_wait(
             return await page_fetcher.fetch_page_text(url, client=http, **kwargs)
 
         monkeypatch.setattr(queue, "fetch_page_text", fetch)
-        reply = await client.post(f"{BASE}/{article['id']}/source-text", headers=headers(writer))
-    data = reply.json()["data"]
+        await _queue(article["id"])
+        await queue.process_due(limit=1, article_id=article["id"])
+    data = (await client.get(f"{BASE}/{article['id']}", headers=headers(writer))).json()["data"]
     assert (await ledger.decide(f"page:{host}")).wait_s == wait
     redis = await get_redis()
     assert await redis.ttl(f"fetch:host:page:{host}") >= wait - 1
     if wait_hours < 24:
-        assert reply.status_code == 202 and data["source_text_attempts"] == 1
-        assert int(reply.headers["retry-after"]) >= wait - 2
+        assert data["source_text_status"] == "pending" and data["source_text_attempts"] == 1
     else:
-        assert reply.status_code == 200 and data["source_text_status"] == "failed"
+        assert data["source_text_status"] == "failed"
         assert data["source_text_error"].startswith("http 503")

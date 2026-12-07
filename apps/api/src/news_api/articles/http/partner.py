@@ -16,7 +16,6 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from news_api.articles.application import source_text as queue
 from news_api.articles.infrastructure import partner_repo as repo
 from news_api.dependencies import partner_access, reject_unknown_query
 from news_api.editorial.infrastructure.repo import record_audit
@@ -309,58 +308,4 @@ async def write_article(
     )
     response.headers["ETag"] = f'"{row["revision"]}"'
     response.headers["Cache-Control"] = "no-store"
-    return {"data": article_dto(row, detail=True)}
-
-
-@router.post("/{article_id}/source-text", dependencies=[write_access])
-async def fetch_source_text(
-    article_id: str,
-    request: Request,
-    response: Response,
-    refresh: bool = False,
-    defer: bool = False,
-) -> Any:
-    """Ask for the article page text, for the processing worker only.
-
-    The text is kept for the retention window (never published), and each page is
-    downloaded at most once. Outcomes:
-
-    * ``200`` with `source_text_status` `ok`, `blocked` (robots or the publisher said
-      no), `skipped` (headline-only licence) or `failed` (gave up, with a reason);
-    * ``202`` with `pending`: queued behind the host's pacing. Read the article (or
-      list with `source_text=ok`) later; `Retry-After` and
-      `source_text_next_attempt_at` say when the next try is due.
-
-    A fresh result is returned from storage; `refresh=true` asks again. By default
-    one download is tried right away; `defer=true` only queues the request.
-    """
-    reject_unknown_query(request, {"refresh", "defer"})
-    target = _article_uuid(article_id)
-    context = await repo.source_text_context(target)
-    if not context:
-        raise NotFound("Article not found.")
-    state = context["status"]
-    cached = bool(context["fresh"]) and state in ("ok", "blocked", "skipped", "failed", "pending")
-    # A give-up is final until it is asked for again on purpose.
-    wanted = not cached or (refresh and state != "pending")
-    if wanted and await repo.enqueue_source_text(target):
-        key = request.state.api_key
-        await record_audit(
-            actor=f"api-key:{key['label']}",
-            action="article.source_text_request",
-            entity="article",
-            entity_id=target,
-            payload={"key_prefix": key["key_prefix"], "refresh": refresh},
-        )
-    if not defer:
-        await queue.process_due(limit=1, article_id=target)
-    row = await repo.get_article(target)
-    if not row:
-        raise NotFound("Article not found.")
-    response.headers["Cache-Control"] = "no-store"
-    if row["source_text_status"] == "pending":
-        response.status_code = 202
-        due = row["source_text_next_at"]
-        wait = int((due - datetime.now(UTC)).total_seconds()) if isinstance(due, datetime) else 30
-        response.headers["Retry-After"] = str(max(wait, 5))
     return {"data": article_dto(row, detail=True)}

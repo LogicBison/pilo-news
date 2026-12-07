@@ -296,19 +296,18 @@ request asked for, so a caller cannot detect a wrong `AI_MODEL` from the respons
 ## Who does the AI work
 
 Article brief does all summarizing, on its own models. Herald Fox fetches feeds, stores articles and
-temporary source text, accepts the summary and publishes it. None of the four routes below builds an
+temporary source text, accepts the summary and publishes it. None of the routes below builds an
 AI client, even with `AI_ENABLED=true` (`apps/api/tests/contract/test_partner_ai_free.py`). Run Herald
 Fox with `AI_ENABLED=false` and an empty `AI_API_KEY`: feed ingestion continues and articles keep
 their excerpt until a summary arrives. A later feed refresh does not overwrite a partner summary.
 
-Article brief is a partner of the Herald Fox partner article API. It pulls work, it does not receive
-it. The whole outbound surface is four routes under one prefix, and nothing else: no other host is
-called, and this computer never downloads a publisher page.
+Article brief is a partner of the Herald Fox partner article API. It reads stored articles and writes
+summaries back. It cannot start a fetch from a publisher. Herald Fox fetches feeds on its own schedule.
+The partner surface is three routes:
 
 ```
-GET  {base}/v1/partner/articles
-GET  {base}/v1/partner/articles/{id}
-POST {base}/v1/partner/articles/{id}/source-text
+GET   {base}/v1/partner/articles
+GET   {base}/v1/partner/articles/{id}
 PATCH {base}/v1/partner/articles/{id}
 ```
 
@@ -333,14 +332,13 @@ Every call goes through one function and obeys the same rules.
 | --- | --- |
 | Headers | `X-API-Key: <key>`, `Accept: application/json`, and `Content-Type: application/json` when there is a body |
 | Redirects | Refused. A 3xx is an endpoint error, not a follow. |
-| Timeout | 20 seconds, except `POST …/source-text`, which gets 90 |
+| Timeout | 20 seconds |
 | Response body | Unwrapped from `{"data": …}` before use |
 | `Retry-After` | Read on any response. A 202 without it is treated as 30 seconds; a 429 without it as 60. |
 | Error text | Taken from the `detail` field of the problem document, first 300 characters |
 | Response shape expected | `{type, title, status, detail, instance, request_id}` on errors |
 
-The key needs two scopes: `articles:read` for both GET routes, `articles:write` for the POST and the
-PATCH. Herald Fox answers 401 when the header is missing or the key is unknown, disabled, or does not
+The key needs two scopes: `articles:read` for both GET routes, `articles:write` for the PATCH. Herald Fox answers 401 when the header is missing or the key is unknown, disabled, or does not
 start with `sn_live_`, and 403 when the key lacks the scope. Each key has its own rate limit —
 600 requests per 60 seconds unless the key carries a lower or higher one, capped at 10,000 — and
 429 with `Retry-After` past it. Article brief honours that wait and does not retry inside it.
@@ -359,10 +357,9 @@ Three walks run per endpoint per pass, in this order, and the pass stops early:
 | --- | --- | --- | --- |
 | 1 | `processing=parsed` | A partner wrote `content`, no summary yet | up to the batch limit |
 | 2 | `processing=new&source_text=ok` | No content and no summary, but source text from the feed or the page is stored | up to what is left |
-| 3 | `processing=new&source_text=none` | Nothing stored; a download has to be asked for | at most 4 |
+| 3 | `processing=new&source_text=none` | Nothing stored yet. Skip it. Do not ask Herald Fox to fetch the publisher. | at most 4 |
 
-Walk 3 is skipped entirely when walk 1 or 2 found anything. Stored text always comes before a new
-download.
+Walk 3 is skipped entirely when walk 1 or 2 found anything. Stored text is the only text a partner can read.
 
 `limit=100` is the server's own maximum. Each walk follows `meta.next_cursor` for as many pages as it
 needs, up to 40 pages, and stops as soon as it has enough rows that pass the local age and cooldown
@@ -445,36 +442,10 @@ This is the most frequent call. It is made:
 
 A non-200 here raises and the article is skipped with the server's `detail` as the reason.
 
-## Call 3 — ask for page text
+## Call 3 — do not ask for a publisher page
 
-```
-POST {base}/v1/partner/articles/{id}/source-text[?defer=true][&refresh=true]
-```
-
-Needs `articles:write`, 90 second timeout, empty body.
-
-| Query | When it is sent |
-| --- | --- |
-| `defer=true` | The normal pass. Queue the request, do not download now. |
-| no `defer` | A forced "now" read, and a row from an older server shape with no `source_text_status` field at all. The host tries one download inside this request. |
-| `refresh=true` | **Retry this** on the local page, and an `expired` row whose last error was not a refusal. Asks again on purpose. |
-
-`refresh` and `defer` are the only accepted parameters; anything else is a 400.
-
-The reply is the full detail body from call 2, classified by `source_text_status`:
-
-| Reply | Article brief does |
-| --- | --- |
-| `200`, `ok`, text at least 40 characters | Summarize it |
-| `200`, `ok`, text under 40 characters | Skip: "Herald Fox could not fetch the article: …" |
-| `200`, `blocked` / `skipped` / `failed` | Final. Held 6 hours, and not asked again until **Retry this** |
-| `202` | Wait for the later of `Retry-After` and `source_text_next_attempt_at`, floor 5 seconds |
-
-A pending reply is always `202`. Herald Fox reuses a stored result, gives up on a request that has
-waited 24 hours, and stops after 4 spent attempts; waiting for its own host pacing spends none. A result already in storage is returned from storage without a new download unless
-`refresh=true` is sent.
-
-Article brief does not post again while a request is `pending`, `blocked`, `failed`, or `skipped`.
+`POST {base}/v1/partner/articles/{id}/source-text` is not a route. A partner read returns the article
+already stored. It does not download the publisher page. If `source_text` is empty, skip the article.
 
 ## Call 4 — write the summary
 
@@ -537,8 +508,7 @@ A pass runs only while the work state is `idle`, every `poll_seconds` (60 by def
 3. **List.** One to three GETs per endpoint, plus one more per page followed.
 4. **Work the batch**, at most `batch_limit` articles (8 by default), one at a time:
    - a `parsed` or stored-text article: one GET, the model, one GET, one PATCH — four calls;
-   - an article that needs a download: one POST, then either a wait or the model, then one GET and
-     one PATCH.
+   - an article with no stored text: skip it. Do not POST a fetch.
 
 An empty pass is three list GETs against a single endpoint. Three empty passes in a row arm sleep.
 

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from news_api.articles.application import source_text as queue
 from news_api.articles.infrastructure.ai_client import AIClient
-from news_api.articles.infrastructure.page_fetcher import PageResult
 from news_api.platform.settings import get_settings
 from tests.contract.test_partner_articles import BASE, headers, make_key
 from tests.helpers import add_article
@@ -30,19 +28,14 @@ def ai_calls(monkeypatch) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_partner_flow_never_builds_an_ai_client(client, ai_calls, monkeypatch) -> None:
-    async def page(url: str, **_kwargs) -> PageResult:
-        return PageResult("ok", text="Fetched article body for processing.")
-
-    monkeypatch.setattr(queue, "fetch_page_text", page)
+async def test_partner_flow_never_builds_an_ai_client(client, ai_calls) -> None:
     key = headers(await make_key(["articles:read", "articles:write"]))
     article = await add_article()
     url = f"{BASE}/{article['id']}"
 
     assert (await client.get(BASE, headers=key)).status_code == 200
     assert (await client.get(f"{BASE}/counts", headers=key)).status_code == 200
-    assert (await client.post(f"{url}/source-text?defer=true", headers=key)).status_code == 202
-    assert await queue.process_due(limit=1) == {"ok": 1}
+    assert (await client.post(f"{url}/source-text", headers=key)).status_code == 404
     detail = (await client.get(url, headers=key)).json()["data"]
     written = await client.patch(
         url,

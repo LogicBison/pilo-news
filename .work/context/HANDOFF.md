@@ -5,6 +5,8 @@
 **Closed:** 2026-12-06 - a title-only story with no full text is partial and stays on the desk as a title. A summary write is saved. Excerpt stays on the API as a reference field. Whole tree committed and pushed. No ticket ref.
 **Updated:** 2026-12-06
 
+**Uncommitted (2026-12-06):** `POST /v1/partner/articles/{id}/source-text` is removed. A partner read or summary write uses stored rows and does not fetch the publisher. Feed polling stays on the worker. Partner contract tests: 40 passed in the dev api. Not deployed.
+
 Treat the next chat as a **new session**: do not assume unwritten goals from prior threads unless they appear in this file or linked artifacts.
 
 **Open follow-ups (2026-12-04, awaiting owner approval):** ingest single-source regression test (`tests/integration/test_ingest.py`), SPEC R9 + OpenAPI snapshot alignment for `source_id`, and the pre-existing partner-key e2e failure (fix the assertion at `apps/web/e2e/admin.spec.ts:209` or revoke stale dev keys). All three sit outside the declared touch-scope.

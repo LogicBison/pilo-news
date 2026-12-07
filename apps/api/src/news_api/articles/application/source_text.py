@@ -1,7 +1,8 @@
-"""The source-text queue: fetch each article page once, politely, when the host allows.
+"""The source-text queue: this app's worker fetches a page only for a row it queued.
 
-A request is a row in state 'pending'. This module takes due rows, downloads each
-page through the polite fetcher and records one of:
+A partner cannot enqueue a row. A request is a row in state 'pending', queued by
+this app (the operator retry command, or a row already waiting). This module takes
+due rows, downloads each page through the polite fetcher and records one of:
 
 * a final result (text, a refusal, a licence skip, or a give-up with its reason);
 * "try again later" — a publisher response spends an attempt, local pacing does not;

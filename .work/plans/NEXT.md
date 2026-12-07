@@ -20,6 +20,17 @@ Each desk is fetched on its Fetch frequency: a custom cadence, or the deployment
 
 ## Recommended next
 
+**Uncommitted:** a partner cannot request a publisher fetch (`POST /v1/partner/articles/{id}/source-text` removed). Deploy includes this once it is committed.
+
+## AI change risk summary
+- AI-assisted: yes.
+- Boundaries crossed: 1 (partner HTTP). The worker scheduler is unchanged.
+- New cross-boundary deps: none. The partner module no longer calls the page queue.
+- Test isolation: ok — `pytest -q tests/contract/test_partner_source_text.py tests/contract/test_partner_ai_free.py tests/contract/test_partner_articles.py` in the dev api: 40 passed.
+- Human architectural review: optional. One route removed.
+- Blast radius: a partner that still POSTs that path gets 404 and no publisher fetch. Stored reads and summary writes stay. Feed polling stays on the worker.
+- Recommendation: `merge_ok`.
+
 **Deploy this commit to prd** (owner runs production): on the production host, `git pull` then `./bin/start.sh --env prd up`, then `./bin/start.sh --env prd status`. A paywalled story whose partner write is title-only is `partial`: the desk shows the title, and `excerpt` stays on the API as a reference field. After that, **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
 
 **Done 2026-12-06:** title-only write with no full text on file sets `coverage=partial`. A summary write sets `coverage=saved`. api 380 passed.
