@@ -13,7 +13,7 @@ import { EmptyState, FallbackNotice } from "@/components/Notices";
 import { SkinScene } from "@/components/SkinScene";
 import { StoryCard } from "@/components/StoryCard";
 import { TrustBlock } from "@/components/TrustBlock";
-import { getArticle, getIndustry, getReferences } from "@/lib/api";
+import { displayedStory, getArticle, getIndustry, getReferences } from "@/lib/api";
 import { assetFor } from "@/lib/assets";
 import { fallbackIndustry } from "@/lib/fallback";
 import { offersOf } from "@/lib/offers";
@@ -34,7 +34,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const article = result.data;
   return pageMetadata({
     title: article.title,
-    description: article.summary ?? article.excerpt ?? article.title,
+    description: displayedStory(article) ?? article.title,
     path: `/${industry}/article/${id}`,
     locale: resolved,
     industry,
@@ -113,23 +113,24 @@ export default async function ArticlePage({ params }: Params) {
           </div>
         </header>
 
-        <div className="sn-card sn-card-surface mt-6 p-6">
-          <p className="sn-eyebrow">{t(resolved, "article.summaryLabel")}</p>
-          <p className="mt-2 text-base leading-relaxed text-[var(--sn-text)]">
-            {article.summary ?? article.excerpt ?? ""}
-          </p>
-          {/* D9: one quiet line, only when it has something to say. */}
-          {!article.summary && article.excerpt ? (
-            <p className="mt-2 text-xs text-[var(--sn-muted)]">
-              {t(resolved, "article.excerptLabel")}
+        {article.coverage === "partial" ? null : (
+          <div className="sn-card sn-card-surface mt-6 p-6">
+            <p className="sn-eyebrow">{t(resolved, "article.summaryLabel")}</p>
+            <p className="mt-2 text-base leading-relaxed text-[var(--sn-text)]">
+              {displayedStory(article) ?? ""}
             </p>
-          ) : null}
-          {!article.summary && !article.excerpt ? (
-            <p className="mt-2 text-xs text-[var(--sn-muted)]">
-              {t(resolved, "article.summaryUnavailable")}
-            </p>
-          ) : null}
-        </div>
+            {!article.summary && article.excerpt ? (
+              <p className="mt-2 text-xs text-[var(--sn-muted)]">
+                {t(resolved, "article.excerptLabel")}
+              </p>
+            ) : null}
+            {!article.summary && !article.excerpt ? (
+              <p className="mt-2 text-xs text-[var(--sn-muted)]">
+                {t(resolved, "article.summaryUnavailable")}
+              </p>
+            ) : null}
+          </div>
+        )}
 
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <a

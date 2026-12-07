@@ -23,11 +23,19 @@ export interface Source {
   language: string;
 }
 
+export function displayedStory(
+  article: Pick<ArticleCard, "summary" | "excerpt" | "coverage">,
+): string | null {
+  if (article.coverage === "partial") return null;
+  return article.summary ?? article.excerpt;
+}
+
 export interface ArticleCard {
   id: string;
   title: string;
   summary: string | null;
   excerpt: string | null;
+  coverage?: "partial" | "saved" | null;
   url: string;
   publisher: string;
   published_at: string;

@@ -1,6 +1,6 @@
 # NEXT - planning backlog
 
-**Updated:** 2026-12-06 (fetch frequency committed; production deploy still open)
+**Updated:** 2026-12-06 (partial title-only stories committed; production deploy still open)
 
 ---
 
@@ -20,7 +20,9 @@ Each desk is fetched on its Fetch frequency: a custom cadence, or the deployment
 
 ## Recommended next
 
-**Deploy the fetch-frequency commit to prd** (owner runs production): on the production host, `git pull` then `./bin/start.sh --env prd up`, then `./bin/start.sh --env prd status`. After that, **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+**Deploy this commit to prd** (owner runs production): on the production host, `git pull` then `./bin/start.sh --env prd up`, then `./bin/start.sh --env prd status`. A paywalled story whose partner write is title-only is `partial`: the desk shows the title, and `excerpt` stays on the API as a reference field. After that, **Spanish feeds for digital-technology:** run `./bin/sources.sh discover` on Data Center Market, DCD Español, and MuyComputerPRO. Overlap is unmeasured. Widen `centro de datos` to the plural before expecting those feeds to raise the Spanish count.
+
+**Done 2026-12-06:** title-only write with no full text on file sets `coverage=partial`. A summary write sets `coverage=saved`. api 380 passed.
 
 **Done 2026-12-06:** each desk fetches on its Fetch frequency. Due desks start in groups. Same-host sources wait a short cool-off. api 373 passed. Whole tree committed and pushed this close. Not deployed.
 

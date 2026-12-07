@@ -1,4 +1,4 @@
-import { getIndustry, getNews } from "@/lib/api";
+import { displayedStory, getIndustry, getNews } from "@/lib/api";
 import { localePath, resolveLocale } from "@/lib/i18n";
 import { channelBase, requestSite } from "@/lib/url";
 
@@ -48,7 +48,7 @@ export async function GET(
   const entries = items
     .map((article) => {
       const link = `${home}/article/${article.id}`;
-      const body = article.summary ?? article.excerpt ?? article.title;
+      const body = displayedStory(article) ?? article.title;
       const categories = article.topics
         .slice(0, 4)
         .map((topic) => `      <category>${escapeXml(topic.label)}</category>`)

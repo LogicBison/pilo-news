@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import type { ArticleCard } from "@/lib/api";
+import { displayedStory, type ArticleCard } from "@/lib/api";
 import { formatDate, localePath, t, type Locale } from "@/lib/i18n";
 import { channelBase } from "@/lib/url";
 
@@ -14,7 +14,7 @@ interface StoryCardProps {
 export async function StoryCard({ article, industry, locale, featured = false }: StoryCardProps) {
   const base = await channelBase(industry);
   const href = localePath(locale, `${base}/article/${article.id}`);
-  const body = article.summary ?? article.excerpt;
+  const body = displayedStory(article);
   return (
     <article
       className={`sn-card-interactive sn-story group flex flex-col gap-3 ${

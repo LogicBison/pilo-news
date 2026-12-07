@@ -151,7 +151,14 @@ async def test_counts_by_processing(client, reader, writer) -> None:
         headers=headers(writer),
     )
     counts = (await client.get(f"{BASE}/counts", headers=headers(reader))).json()["data"]
-    assert counts == {"new": 1, "parsed": 0, "summarized": 0, "ready": 1, "total": 2}
+    assert counts == {
+        "new": 1,
+        "parsed": 0,
+        "summarized": 0,
+        "ready": 1,
+        "partial": 0,
+        "total": 2,
+    }
 
 
 @pytest.mark.asyncio
@@ -289,6 +296,77 @@ async def test_reingest_keeps_partner_title_and_summary(client, writer) -> None:
         {"id": article["id"]},
     )
     assert after == {"title": "Partner title", "content": "Body.", "excerpt": "new excerpt"}
+
+
+@pytest.mark.asyncio
+async def test_a_title_without_full_text_is_partial_and_keeps_the_excerpt(
+    client, reader, writer
+) -> None:
+    from news_api.platform.db import execute
+
+    article = await add_article(
+        title="Feed headline", excerpt="The publisher blurb stays in the record."
+    )
+    await execute(
+        """
+        UPDATE articles
+        SET source_text_status = 'failed', source_text_error = 'publisher paywall'
+        WHERE id = CAST(:id AS uuid)
+        """,
+        {"id": article["id"]},
+    )
+    written = await client.patch(
+        f"{BASE}/{article['id']}",
+        json={"title": "Title only"},
+        headers=headers(writer),
+    )
+    assert written.status_code == 200
+    data = written.json()["data"]
+    assert data["coverage"] == "partial"
+    assert data["processing"] == "partial"
+    assert data["title"] == "Title only"
+    assert data["summary"] is None
+    assert data["excerpt"] == "The publisher blurb stays in the record."
+    listed = await client.get(BASE, headers=headers(reader), params={"processing": "new"})
+    assert str(article["id"]) not in {row["id"] for row in listed.json()["data"]}
+    public = await client.get("/v1/news", params={"industry": "legal", "locale": "en"})
+    card = next(row for row in public.json()["data"] if row["id"] == str(article["id"]))
+    assert card["coverage"] == "partial"
+    assert card["summary"] is None
+    assert card["excerpt"] == "The publisher blurb stays in the record."
+
+    saved = await client.patch(
+        f"{BASE}/{article['id']}",
+        json={"summary": "A written summary of the story."},
+        headers=headers(writer),
+    )
+    assert saved.json()["data"]["coverage"] == "saved"
+    assert saved.json()["data"]["processing"] == "summarized"
+
+
+@pytest.mark.asyncio
+async def test_a_title_correction_keeps_coverage_when_full_text_exists(client, writer) -> None:
+    from news_api.platform.db import execute
+
+    article = await add_article(title="Feed headline")
+    await execute(
+        """
+        UPDATE articles
+        SET source_text = 'Full page text that is long enough to summarize from.',
+            source_text_status = 'ok',
+            source_text_expires_at = now() + interval '2 days'
+        WHERE id = CAST(:id AS uuid)
+        """,
+        {"id": article["id"]},
+    )
+    written = await client.patch(
+        f"{BASE}/{article['id']}",
+        json={"title": "Corrected title"},
+        headers=headers(writer),
+    )
+    assert written.status_code == 200
+    assert written.json()["data"]["coverage"] is None
+    assert written.json()["data"]["title"] == "Corrected title"
 
 
 @pytest.mark.asyncio

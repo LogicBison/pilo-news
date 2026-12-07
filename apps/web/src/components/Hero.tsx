@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import type { BundleData } from "@/lib/api";
+import { displayedStory, type BundleData } from "@/lib/api";
 import { formatDate, localePath, t, type Locale } from "@/lib/i18n";
 import { offersOf } from "@/lib/offers";
 import { channelBase } from "@/lib/url";
@@ -51,9 +51,9 @@ export async function Hero({
             {lead.title}
           </Link>
         </h1>
-        {lead.summary ?? lead.excerpt ? (
+        {displayedStory(lead) ? (
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-[var(--sn-muted)]">
-            {lead.summary ?? lead.excerpt}
+            {displayedStory(lead)}
           </p>
         ) : null}
         <div className="mt-6 flex flex-wrap items-center gap-2">

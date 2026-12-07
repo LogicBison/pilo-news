@@ -19,7 +19,7 @@ from sqlalchemy import text
 from news_api.platform.db import fetch_all, fetch_one, session_scope
 from news_api.platform.errors import Conflict, NotFound
 
-PROCESSING_STATES = ("new", "parsed", "summarized", "ready")
+PROCESSING_STATES = ("new", "parsed", "summarized", "ready", "partial")
 SOURCE_TEXT_STATES = ("none", "pending", "ok", "blocked", "failed", "skipped")
 # A request that has waited this long in the queue is given up on, with a reason.
 QUEUE_MAX_AGE_HOURS = 24
@@ -27,9 +27,10 @@ MAX_ATTEMPTS = 4
 ARTICLE_STATUSES = ("draft", "published", "hidden", "archived")
 
 PROCESSING_SQL = """(CASE
-    WHEN COALESCE(a.content, '') <> '' AND COALESCE(a.summary, '') <> '' THEN 'ready'
-    WHEN COALESCE(a.content, '') <> '' THEN 'parsed'
+    WHEN COALESCE(a.summary, '') <> '' AND COALESCE(a.content, '') <> '' THEN 'ready'
     WHEN COALESCE(a.summary, '') <> '' THEN 'summarized'
+    WHEN a.coverage = 'partial' THEN 'partial'
+    WHEN COALESCE(a.content, '') <> '' THEN 'parsed'
     ELSE 'new' END)"""
 
 # Stored state, with an elapsed retention window reported as 'expired'.
@@ -40,7 +41,7 @@ SOURCE_TEXT_STATE_SQL = """(CASE WHEN a.source_text_status IS NULL THEN NULL
 LIST_COLUMNS = f"""
     a.id, i.slug AS industry, a.language, a.title, a.canonical_url, a.publisher,
     a.published_at, a.fetched_at, a.updated_at, a.status, a.summary_source,
-    a.revision, a.source_id, a.score, {PROCESSING_SQL} AS processing,
+    a.revision, a.source_id, a.score, a.coverage, {PROCESSING_SQL} AS processing,
     {SOURCE_TEXT_STATE_SQL} AS source_text_status
 """
 
@@ -164,6 +165,22 @@ async def get_article(article_id: str) -> dict[str, Any] | None:
     )
 
 
+def coverage_after_write(
+    *, summary: str | None, content: str | None, has_full_text: bool
+) -> str | None:
+    """How this write sets coverage. None means leave the stored value.
+
+    A summary write is ``saved``, the same as a finished article. A title
+    write with no summary and no full text on file is ``partial``. A title
+    correction of a story that already has text does not change coverage.
+    """
+    if summary is not None:
+        return "saved"
+    if content is not None or has_full_text:
+        return None
+    return "partial"
+
+
 async def write_back(
     article_id: str,
     *,
@@ -179,8 +196,18 @@ async def write_back(
             (
                 await session.execute(
                     text(
-                        "SELECT revision, language FROM articles "
-                        "WHERE id = CAST(:id AS uuid) FOR UPDATE"
+                        """
+                        SELECT revision, language,
+                               COALESCE(BTRIM(content), '') <> '' AS has_content,
+                               (
+                                   source_text_status = 'ok'
+                                   AND source_text_expires_at > now()
+                                   AND COALESCE(BTRIM(source_text), '') <> ''
+                               ) AS has_source_text
+                        FROM articles
+                        WHERE id = CAST(:id AS uuid)
+                        FOR UPDATE
+                        """
                     ),
                     {"id": article_id},
                 )
@@ -211,6 +238,14 @@ async def write_back(
             ]
             params["summary"] = summary
             params["summary_language"] = summary_language or locked["language"]
+        decided = coverage_after_write(
+            summary=summary,
+            content=content,
+            has_full_text=bool(locked["has_content"] or locked["has_source_text"]),
+        )
+        if decided is not None:
+            sets.append("coverage = :coverage")
+            params["coverage"] = decided
         await session.execute(
             text(f"UPDATE articles SET {', '.join(sets)} WHERE id = CAST(:id AS uuid)"),
             params,

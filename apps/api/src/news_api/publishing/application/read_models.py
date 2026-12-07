@@ -68,6 +68,7 @@ def card(row: dict[str, Any], topics: list[dict[str, str]]) -> dict[str, Any]:
         "title": str(row["title"]),
         "summary": row.get("summary"),
         "excerpt": row.get("excerpt"),
+        "coverage": row.get("coverage"),
         "url": str(row["canonical_url"]),
         "publisher": str(row.get("publisher") or ""),
         "published_at": published.isoformat().replace("+00:00", "Z")

@@ -38,7 +38,7 @@ def _article_select(extra: str = "") -> str:
     return f"""
     SELECT a.id, a.title, a.excerpt, a.summary, a.canonical_url, a.publisher,
            a.published_at, a.language, a.corroboration, a.corroborating_sources,
-           a.verification, a.is_seed, a.score, a.fetched_at,
+           a.verification, a.is_seed, a.score, a.fetched_at, a.coverage,
            (a.source_text_error IN ('publisher login wall', 'publisher paywall'))
                AS paywalled{extra}
     FROM articles a

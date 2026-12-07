@@ -2,7 +2,7 @@
 
 ## Session status
 
-**Closed:** 2026-12-06 - each desk is fetched on its Fetch frequency; due desks start in groups; same-site sources wait a short cool-off. Whole tree committed and pushed. No ticket ref. Not deployed.
+**Closed:** 2026-12-06 - a title-only story with no full text is partial and stays on the desk as a title. A summary write is saved. Excerpt stays on the API as a reference field. Whole tree committed and pushed. No ticket ref.
 **Updated:** 2026-12-06
 
 Treat the next chat as a **new session**: do not assume unwritten goals from prior threads unless they appear in this file or linked artifacts.
@@ -15,9 +15,17 @@ Treat the next chat as a **new session**: do not assume unwritten goals from pri
 - Enabled, grade A: Segu-Info, Elhacker.net, Kaspersky, Security Artwork. Security Artwork kept 0 stories. Left unenabled: WeLiveSecurity, MuySeguridad, Hackplayers, Noticias Seguridad, Cybersecurity News. INCIBE still times out at the 12s limit.
 - Admin Refresh: pick a channel, then all sources or one. Sources tab: Fetch now on that row. Dev proof: Kaspersky run `6490a8eb` polled 1 feed, status ok.
 
-**Repository state:** fetch-frequency work committed and pushed this close. No task registry, no `.work/active-ref`. Production still needs a deploy. Dev stack is stopped. Web is Next 16.4.6 locally.
+**Repository state:** partial/saved coverage committed and pushed this close. No task registry, no `.work/active-ref`. Production needs a pull and rebuild to pick this up. Dev stack was used for tests.
 
-**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit on the production host, then confirm a desk fetches on its Fetch frequency.
+**Recommended pick-up:** `.work/plans/NEXT.md` — deploy this commit on the production host.
+
+**This cycle (2026-12-06, later)**
+- A partner summary write sets coverage to `saved`.
+- A partner title write sets coverage to `partial` only when the story has no stored full text (no partner content, and no fresh source text).
+- A title correction of a story that already has text does not change coverage.
+- `partial` stays `published` and is not `processing=new`, so the summarizer is not handed it again.
+- The public API still returns `excerpt`. Cards, the hero, the article page, and the feed do not show that excerpt for a partial story.
+- api `pytest -q`: 380 passed. ruff and mypy clean.
 
 **This cycle (2026-12-06)**
 - Fetch frequency on each desk is the wait: deployment default (12 hours) or that desk's custom hours.
