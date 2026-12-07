@@ -33,11 +33,24 @@ _NOISE_WORDS = frozenset(
 
 
 def _noise(tag: str, marker: str) -> bool:
+    """True when this element is chrome, not the story.
+
+    A noise word counts when it is the whole class, or one half of a two-part
+    class such as ``share-bar``. A longer layout name that merely contains the
+    word, such as ``responsive-menu-page-wrapper``, is the page itself.
+    ``html`` and ``body`` are never chrome: a theme class there used to hide
+    every paragraph.
+    """
     if tag in {"html", "body"} or not marker:
         return False
     marker = re.sub(r"(?<!\S)(?:no-paywall|paywall-free)(?!\S)", "", marker.lower())
-    tokens = re.split(r"[^a-z0-9]+", marker)
-    return any(token in _NOISE_WORDS for token in tokens)
+    for token in marker.split():
+        parts = [part for part in re.split(r"[^a-z0-9]+", token) if part]
+        if len(parts) == 1 and parts[0] in _NOISE_WORDS:
+            return True
+        if len(parts) == 2 and any(part in _NOISE_WORDS for part in parts):
+            return True
+    return False
 
 
 class _Extractor(HTMLParser):

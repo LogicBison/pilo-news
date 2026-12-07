@@ -27,6 +27,23 @@ def test_falls_back_to_all_paragraphs_without_an_article_element() -> None:
     assert BODY in extract_text(html)
 
 
+def test_a_layout_class_that_mentions_menu_keeps_the_article() -> None:
+    html = f"""
+    <html><body>
+    <div class="responsive-menu-page-wrapper">
+      <main><article class="node">
+        <div class="field--name-body"><p>{BODY}</p>
+        <p>Second paragraph with enough words to keep the story.</p></div>
+      </article></main>
+      <div class="share-bar"><p>Share this article on every social network</p></div>
+    </div>
+    </body></html>"""
+    text = extract_text(html)
+    assert BODY in text
+    assert "Second paragraph" in text
+    assert "Share this" not in text
+
+
 def test_theme_animation_and_share_highlight_classes_keep_the_article() -> None:
     html = f"""
     <html><body class="wp-singular single-post menu-ani-1 hover-ani-1">
